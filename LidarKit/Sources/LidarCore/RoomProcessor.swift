@@ -195,7 +195,7 @@ struct WallLine {
     var fitted: Bool
 }
 
-private let binSize = 0.005
+private let binSize = 0.002
 
 /// Acumula os pontos perto de uma parede num histograma e ajusta a reta da face.
 /// O tamanho não cresce com o scan, e a ordem dos quadros não muda o resultado.
@@ -348,7 +348,7 @@ func contains(_ polygon: [SIMD2<Double>], _ p: SIMD2<Double>) -> Bool {
 /// Altura mais frequente em torno de um valor esperado (piso ou teto).
 struct Peak {
     private let base: Double
-    private var counts = [Int32](repeating: 0, count: 60)
+    private var counts = [Int32](repeating: 0, count: Int((0.30 / binSize).rounded()))
     init(around y: Double) { base = y - 0.15 }
     mutating func add(_ y: Double) {
         let i = Int(((y - base) / binSize).rounded(.down))
@@ -357,9 +357,9 @@ struct Peak {
     var value: Double? { histogramPeak(counts[...], minimum: 500).map { base + $0 * binSize } }
 }
 
-/// Posição do pico, em unidades de compartimento: centro de massa da janela de 7 com mais pontos.
+/// Posição do pico, em unidades de compartimento: centro de massa da janela de 17 (3,4 cm) com mais pontos.
 private func histogramPeak(_ counts: ArraySlice<Int32>, minimum: Int) -> Double? {
-    let c = Array(counts), window = 7
+    let c = Array(counts), window = 17
     guard c.count >= window else { return nil }
     var sum = c[0..<window].reduce(0) { $0 + Int($1) }
     var best = sum, start = 0

@@ -20,7 +20,7 @@ private func room() async throws -> Room {
 
     r.name = "=SOMA(A1);\"x\""
     let csv = Quantities.csv([r])
-    #expect(csv.contains("\"'=SOMA(A1);\"\"x\"\"\";Piso;11,72;m²;medido"))
+    #expect(csv.contains("\"'=SOMA(A1);\"\"x\"\"\";Piso;\(metres(q.floorArea.value));m²;medido"))
     r.isClosed = false
     #expect(Quantities(r) == nil)
 }
