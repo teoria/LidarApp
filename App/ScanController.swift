@@ -13,6 +13,10 @@ final class ScanController: NSObject {
     private(set) var hint: String?
     private(set) var depthMissing = false
     private(set) var frameCount = 0
+    private(set) var markCount = 0
+    private(set) var sketch: (walls: [(SIMD2<Double>, SIMD2<Double>)], openEnds: [SIMD2<Double>]) = ([], [])
+    /// Resposta curta à última marcação.
+    private(set) var markNotice: String?
 
     @ObservationIgnored private let arSession = ARSession()
     @ObservationIgnored private(set) lazy var view = RoomCaptureView(frame: .zero, arSession: arSession)
@@ -76,6 +80,20 @@ final class ScanController: NSObject {
             await recorder?.event("abandonado")
             try? await recorder?.close()
         }
+    }
+
+    /// Marca o ponto elétrico que está na mira, no centro da tela.
+    func mark(_ kind: ElectricalPoint.Kind) async {
+        guard phase == .scanning, let recorder, let frame = arSession.currentFrame.map(Frame.init) else { return }
+        do {
+            let done = try await recorder.mark(kind, in: frame)
+            if done { markCount += 1 }
+            markNotice = done ? "\(kind.name) marcado." : "Não deu para medir a distância. Aproxime-se e mire de frente."
+            UINotificationFeedbackGenerator().notificationOccurred(done ? .success : .error)
+        } catch { markNotice = "O ponto não foi gravado: \(error.localizedDescription)" }
+        let shown = markNotice
+        try? await Task.sleep(for: .seconds(3))
+        if markNotice == shown { markNotice = nil }
     }
 
     // MARK: Gravação
@@ -211,7 +229,9 @@ extension ScanController: RoomCaptureSessionDelegate {
         Task { @MainActor in
             guard phase == .scanning, Date().timeIntervalSince(lastSurfaces) > 2 else { return }
             lastSurfaces = Date()
-            try? await recorder?.write(SurfaceScan(room))
+            let scan = SurfaceScan(room)
+            sketch = RoomProcessor().sketch(scan)
+            try? await recorder?.write(scan)
         }
     }
 

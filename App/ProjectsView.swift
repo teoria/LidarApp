@@ -153,7 +153,13 @@ struct ProjectView: View {
             s.surfaceError = 0.03
             do {
                 let example = s
-                let room = try await Task.detached { try await RoomProcessor().process(example.scan, frames: example, name: "Exemplo") }.value
+                var room = try await Task.detached { try await RoomProcessor().process(example.scan, frames: example, name: "Exemplo") }.value
+                let wall = room.walls[0].id
+                room.electricalPoints = [
+                    ElectricalPoint(kind: .outlet, wallID: wall, along: 3, height: Measure(0.3, .measured), status: .confirmed),
+                    ElectricalPoint(kind: .lightSwitch, wallID: wall, along: 1.7, height: Measure(1.1, .measured), status: .pending),
+                    ElectricalPoint(kind: .ceilingLight, wallID: nil, ceilingPosition: SIMD2(1.3, 1.7), height: Measure(2.7, .measured), status: .confirmed),
+                ]
                 library.upsert(room, in: projectID)
             } catch { library.error = error.localizedDescription }
             working = false
@@ -181,6 +187,7 @@ struct PrepareView: View {
                     Label("Acenda todas as luzes.", systemImage: "lightbulb")
                     Label("Abra cortinas e afaste o que cobre as paredes.", systemImage: "curtains.open")
                     Label("Ande devagar e feche a volta no ponto de partida.", systemImage: "figure.walk")
+                    Label("Para tomadas, interruptores e luzes, mire de perto e toque em Marcar ponto.", systemImage: "powerplug")
                     Label("Mostre piso e teto junto com um trecho de parede.", systemImage: "arrow.up.and.down")
                 }
                 let warnings = deviceWarnings()

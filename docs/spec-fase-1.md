@@ -12,7 +12,7 @@ Fica fora: pontos elétricos, textura, cobertura, vários cômodos num projeto, 
 
 ## 1. Modelo de dados
 
-`Projeto → Andar → Cômodo → Parede, Abertura`. O ponto elétrico entra na fase 2 como lista nova no cômodo.
+`Projeto → Andar → Cômodo → Parede, Abertura`. Os pontos elétricos e a cobertura do cômodo estão em [spec-fases-2-a-4.md](spec-fases-2-a-4.md).
 
 Unidade: metro. Plano da planta: `x` para a direita, `y` para cima, visto de cima (`y = -z` do ARKit). Cantos em ordem anti-horária.
 
@@ -53,8 +53,9 @@ Um leitor recusa versão maior que a sua, com erro claro, em vez de abrir pela m
 | `surfaces.json` | paredes e aberturas do RoomPlan em formato próprio, para ler no Mac |
 | `roomplan.json` | `CapturedRoom` original |
 | `worldmap` | `ARWorldMap` do fim da sessão |
+| `marks.jsonl`, `marks/` | pontos elétricos marcados pelo usuário e a foto de cada um |
 | `events.jsonl` | início, avisos, quadros perdidos, fim |
-| `gabarito.json` | pares medida do app e trena |
+| `gabarito.json` | medida de trena por parede e pontos elétricos confirmados |
 
 Matrizes em ordem de coluna. Intrínsecos na resolução da imagem RGB.
 

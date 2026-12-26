@@ -53,12 +53,26 @@ private struct ScanContent: View {
     private var scanning: some View {
         ZStack {
             CaptureView(view: controller.view).ignoresSafeArea()
+            Image(systemName: "plus").font(.title2).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
             VStack(spacing: 12) {
-                if let text = controller.hint ?? (controller.depthMissing ? "Sem dados de profundidade. As medidas sairão como deduzidas." : nil) {
+                if let text = controller.markNotice ?? controller.hint ?? (controller.depthMissing ? "Sem dados de profundidade. As medidas sairão como deduzidas." : nil) {
                     Text(text).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
                         .accessibilityAddTraits(.updatesFrequently)
                 }
                 Spacer()
+                HStack(alignment: .bottom) {
+                    Minimap(walls: controller.sketch.walls, openEnds: controller.sketch.openEnds).frame(width: 110, height: 110)
+                    Spacer()
+                    Menu {
+                        ForEach(ElectricalPoint.Kind.allCases, id: \.self) { kind in
+                            Button(kind.name) { Task { await controller.mark(kind) } }
+                        }
+                    } label: {
+                        Label(controller.markCount == 0 ? "Marcar ponto" : "Marcar ponto (\(controller.markCount))", systemImage: "powerplug")
+                            .padding(12).background(.thinMaterial, in: .capsule)
+                    }
+                    .accessibilityHint("Marca a tomada, o interruptor ou a luz que está na mira")
+                }
                 HStack {
                     Button("Sair") { leaving = true }.buttonStyle(.bordered)
                     Spacer()
@@ -85,6 +99,36 @@ private struct ScanContent: View {
             Button("Fechar") { dismiss() }
         }
         .foregroundStyle(.white).buttonStyle(.bordered).padding()
+    }
+}
+
+/// Planta que cresce durante o scan. As pontas soltas mostram onde o cômodo ainda não fechou.
+private struct Minimap: View {
+    let walls: [(SIMD2<Double>, SIMD2<Double>)]
+    let openEnds: [SIMD2<Double>]
+
+    var body: some View {
+        Canvas { context, size in
+            let points = walls.flatMap { [$0.0, $0.1] }
+            guard let first = points.first else { return }
+            let low = points.reduce(first) { SIMD2(min($0.x, $1.x), min($0.y, $1.y)) }
+            let high = points.reduce(first) { SIMD2(max($0.x, $1.x), max($0.y, $1.y)) }
+            let k = (min(size.width, size.height) - 20) / max(high.x - low.x, high.y - low.y, 1)
+            func at(_ p: SIMD2<Double>) -> CGPoint {
+                let q = p - (low + high) / 2
+                return CGPoint(x: size.width / 2 + q.x * k, y: size.height / 2 - q.y * k)
+            }
+            for wall in walls {
+                context.stroke(Path { $0.move(to: at(wall.0)); $0.addLine(to: at(wall.1)) }, with: .color(.primary), lineWidth: 2.5)
+            }
+            for end in openEnds {
+                let p = at(end)
+                context.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), with: .color(.orange))
+            }
+        }
+        .background(.thinMaterial, in: .rect(cornerRadius: 12))
+        .accessibilityElement()
+        .accessibilityLabel(walls.isEmpty ? "Minimapa vazio" : "\(walls.count) paredes, " + (openEnds.isEmpty ? "cômodo fechado" : "\(openEnds.count) pontas abertas"))
     }
 }
 

@@ -22,8 +22,12 @@ private func world(_ x: Double, _ y: Double, _ h: Double) -> SIMD3<Float> { SIMD
     let right = partial.walls.first { min($0.start.x, $0.end.x) > 4.1 }!
     #expect(right.coverage! > 0.7)
     #expect(!right.isElectricallyVerified)
-    // As duas paredes do recorte do L ficam escondidas dali, no todo ou em parte.
-    #expect(partial.warnings.contains { $0.hasPrefix("Pouco vista") }, "\(partial.warnings)")
+
+    // De dentro do braço de cima, a parede do recorte (y = 1,8) fica escondida.
+    corner.positions = [SIMD2(1.3, 3.0)]
+    let hidden = try await room(corner)
+    #expect(hidden.walls.first { $0.start.y > 1.7 && $0.end.y > 1.7 && max($0.start.x, $0.end.x) > 4 }?.coverage == 0)
+    #expect(hidden.warnings.contains { $0.hasPrefix("Pouco vista") }, "\(hidden.warnings)")
 }
 
 @Test func userMarkFromFrameLandsOnWall() async throws {

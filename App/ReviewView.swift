@@ -51,6 +51,25 @@ struct ReviewView: View {
                 Text("Digite a medida da trena para conferir o app. Ela não altera a planta.")
             }
 
+            Section {
+                NavigationLink { ElectricalView(projectID: projectID, room: $room) } label: {
+                    LabeledContent("Pontos elétricos", value: "\(room.electricalPoints.filter { $0.status != .rejected }.count)")
+                }
+                if room.electricalPoints.contains(where: { $0.status == .pending }) {
+                    Label("Há pontos a confirmar.", systemImage: "questionmark.circle").foregroundStyle(.orange)
+                }
+            }
+
+            if room.walls.contains(where: { $0.coverage != nil }) {
+                Section {
+                    ForEach(Array(room.walls.enumerated()), id: \.element.id) { i, wall in
+                        LabeledContent("Parede \(wallTag(i))", value: percent(wall.coverage))
+                    }
+                    LabeledContent("Teto", value: percent(room.ceilingCoverage))
+                    LabeledContent("Piso", value: percent(room.floorCoverage))
+                } header: { Text("Quanto foi visto") } footer: { Text("Áreas atrás e embaixo de móveis contam como não vistas.") }
+            }
+
             Section("Portas e janelas") {
                 let tags = Dictionary(uniqueKeysWithValues: FloorPlanPDF.tagged(room.openings).map { ($0.1.id, $0.0) })
                 ForEach($room.openings) { $opening in
@@ -86,6 +105,8 @@ struct ReviewView: View {
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
     }
 
+    private func percent(_ v: Double?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "sem dado" }
+
     private func edit<T>(_ path: WritableKeyPath<Room, T>) -> Binding<T> {
         Binding(get: { room[keyPath: path] }, set: { room[keyPath: path] = $0 })
     }
@@ -113,7 +134,7 @@ struct ReviewView: View {
     }
 }
 
-private struct PDFPreview: UIViewRepresentable {
+struct PDFPreview: UIViewRepresentable {
     let data: Data
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()

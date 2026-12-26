@@ -63,7 +63,7 @@ final class Library {
     /// Processa a gravação e guarda o cômodo. Serve ao fim do scan e à recuperação.
     func process(_ session: RecordedSession, name: String, in projectID: UUID) async throws -> Room {
         let room = try await Task.detached(priority: .userInitiated) {
-            try await RoomProcessor().process(session.surfaces(), frames: session, name: name, sessionID: session.manifest.id)
+            try await session.process(name: name)
         }.value
         upsert(room, in: projectID)
         // Só apaga o bruto depois de o cômodo estar salvo em disco.

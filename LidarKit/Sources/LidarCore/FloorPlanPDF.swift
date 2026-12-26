@@ -169,6 +169,7 @@ public struct FloorPlanPDF {
         symbol(point.kind, height: point.height.value, wall == nil ? p : p.offset(n.x, n.y), n, ink, c)
         var note = "h \(metres(point.height))"
         if !point.circuit.isEmpty { note += " c\(point.circuit)" }
+        if !point.voltage.isEmpty { note += " \(point.voltage)" }
         // O texto fica além do símbolo, para dentro do cômodo.
         let reach: CGFloat = wall == nil ? 15 : 24
         text(note, p.offset(n.x * reach, n.y * reach - 2.5), 6.5, color: ink, align: 0.5 - n.x * 0.5, c)
@@ -267,7 +268,7 @@ public struct FloorPlanPDF {
         Parede não verificada pode ter pontos que o app não viu. Circuito e tensão só aparecem quando informados pelo usuário.
 
         Posições com erro esperado de alguns centímetros. A responsabilidade técnica é do profissional que assina.
-        """, CGRect(x: x, y: r.minY + 3 * mm, width: width, height: 34 * mm), c)
+        """, CGRect(x: x, y: r.minY + 3 * mm, width: width, height: 42 * mm), c)
     }
 
     private static func label(_ tag: String, _ o: Opening, _ w: Wall, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
