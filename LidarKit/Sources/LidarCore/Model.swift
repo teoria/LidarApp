@@ -45,6 +45,12 @@ public struct Room: Codable, Sendable, Identifiable {
     /// As paredes formam um polígono fechado. Sem isso não há área.
     public var isClosed: Bool
     public var warnings: [String] = []
+    public var electricalPoints: [ElectricalPoint] = []
+    /// Altura do piso no mundo do ARKit. Liga o cômodo à gravação.
+    public var floorLevel = 0.0
+    /// Fração vista do teto e do piso, de 0 a 1. Vazio sem profundidade.
+    public var ceilingCoverage: Double?
+    public var floorCoverage: Double?
     public var reviewedAt: Date?
 
     public init(name: String, sessionID: UUID? = nil, walls: [Wall], openings: [Opening],
@@ -84,6 +90,10 @@ public struct Wall: Codable, Sendable, Identifiable {
     /// Origem do comprimento. O valor sai sempre dos cantos.
     public var lengthOrigin: Origin
     public var inOutline: Bool
+    /// Fração vista da parede, fora dos vãos, de 0 a 1. Vazio sem profundidade.
+    public var coverage: Double?
+    /// Fração vista de frente e de perto, o que a procura de pontos elétricos exige.
+    public var electricalCoverage: Double?
     /// Medida de trena digitada pelo usuário. Serve de gabarito e não altera a geometria.
     public var tapeLength: Double?
 
@@ -94,6 +104,9 @@ public struct Wall: Codable, Sendable, Identifiable {
         self.lengthOrigin = lengthOrigin
         self.inOutline = inOutline
     }
+
+    /// Sem isto, ausência de ponto na parede não quer dizer nada.
+    public var isElectricallyVerified: Bool { (electricalCoverage ?? 0) >= 0.8 }
 
     public var length: Measure { Measure(simd_distance(start, end), lengthOrigin) }
     public var direction: SIMD2<Double> { simd_normalize(end - start) }
@@ -123,6 +136,11 @@ public struct Opening: Codable, Sendable, Identifiable {
         self.height = height
         self.sill = sill
     }
+}
+
+/// A, B, ..., Z, A1, B1: a letra da parede nas telas e nos avisos.
+public func wallTag(_ i: Int) -> String {
+    String(UnicodeScalar(UInt8(65 + i % 26))) + (i < 26 ? "" : "\(i / 26)")
 }
 
 /// Área com sinal: positiva quando os pontos estão em ordem anti-horária.

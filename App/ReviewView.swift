@@ -32,7 +32,7 @@ struct ReviewView: View {
 
             Section {
                 ForEach($room.walls) { $wall in
-                    let tag = FloorPlanPDF.wallTag(room.walls.firstIndex { $0.id == wall.id } ?? 0)
+                    let tag = wallTag(room.walls.firstIndex { $0.id == wall.id } ?? 0)
                     HStack {
                         Text("Parede \(tag)")
                         Spacer()

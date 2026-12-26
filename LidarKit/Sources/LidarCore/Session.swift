@@ -90,6 +90,7 @@ public actor SessionRecorder {
     public private(set) var frameCount = 0
     private let poses: FileHandle
     private let events: FileHandle
+    private let marks: FileHandle
     private let context = CIContext()
 
     /// Cria a pasta `<id>.lidarsession` dentro de `directory`.
@@ -98,7 +99,7 @@ public actor SessionRecorder {
         let url = directory.appending(path: "\(manifest.id.uuidString).lidarsession", directoryHint: .isDirectory)
         self.url = url
         let fm = FileManager.default
-        for sub in ["frames", "mesh"] {
+        for sub in ["frames", "mesh", "marks"] {
             try fm.createDirectory(at: url.appending(path: sub), withIntermediateDirectories: true)
         }
         try JSON.encoder.encode(manifest).write(to: url.appending(path: "manifest.json"), options: .atomic)
@@ -109,6 +110,7 @@ public actor SessionRecorder {
         }
         poses = try open("poses.jsonl")
         events = try open("events.jsonl")
+        marks = try open("marks.jsonl")
     }
 
     public func record(_ frame: Frame) throws {
@@ -119,8 +121,7 @@ public actor SessionRecorder {
         }
         var hasImage = false
         if manifest.policy.rgbEvery > 0, index % manifest.policy.rgbEvery == 0, case .pixels(let buffer)? = frame.image {
-            try context.writeJPEGRepresentation(of: CIImage(cvPixelBuffer: buffer), to: frameURL(url, index, "jpg"),
-                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            try writeJPEG(buffer, to: frameURL(url, index, "jpg"))
             hasImage = true
         }
         try append(PoseLine(index: index, timestamp: frame.timestamp,
@@ -129,6 +130,24 @@ public actor SessionRecorder {
                             imageSize: [frame.imageSize.x, frame.imageSize.y], tracking: frame.tracking,
                             depthSize: frame.depth.map { [$0.width, $0.height] }, hasImage: hasImage), to: poses)
         frameCount += 1
+    }
+
+    /// Guarda um ponto elétrico marcado pelo usuário no centro da imagem, com a foto. Falso se não há profundidade ali.
+    public func mark(_ kind: ElectricalPoint.Kind, in frame: Frame) throws -> Bool {
+        let center = SIMD2(Double(frame.imageSize.x) / 2, Double(frame.imageSize.y) / 2)
+        guard let position = frame.worldPoint(at: center) else { return false }
+        var mark = ElectricalMark(kind: kind, position: position, source: .user)
+        if case .pixels(let buffer)? = frame.image {
+            let name = "marks/\(mark.id.uuidString).jpg"
+            try writeJPEG(buffer, to: url.appending(path: name))
+            mark.photo = name
+        }
+        try append(mark, to: marks)
+        return true
+    }
+
+    private func writeJPEG(_ buffer: CVPixelBuffer, to file: URL) throws {
+        try context.writeJPEGRepresentation(of: CIImage(cvPixelBuffer: buffer), to: file, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
     }
 
     public func event(_ name: String, _ detail: String = "") {
@@ -153,6 +172,7 @@ public actor SessionRecorder {
         try poses.synchronize()
         try poses.close()
         try events.close()
+        try marks.close()
     }
 
     private func append(_ line: some Encodable, to handle: FileHandle) throws {
@@ -197,16 +217,25 @@ public struct RecordedSession: FrameSource {
 
     public func frameCount() throws -> Int { try poseLines().count }
 
-    /// Medidas de trena por parede. É o gabarito do replay.
-    public func writeReference(_ room: Room) throws {
-        let pairs = room.walls.reduce(into: [String: Double]()) { $0[$1.id.uuidString] = $1.tapeLength }
-        try JSON.encoder.encode(pairs).write(to: url.appending(path: "gabarito.json"), options: .atomic)
+    /// Do scan gravado ao cômodo, com os pontos elétricos marcados. É o caminho único do app e do replay.
+    public func process(name: String, parameters: ProcessingParameters = .init()) async throws -> Room {
+        var room = try await RoomProcessor(parameters: parameters).process(surfaces(), frames: self, name: name, sessionID: manifest.id)
+        let located = ElectricalLocator().locate(try marks(), in: room)
+        room.electricalPoints = located.points
+        if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
+        return room
     }
 
-    public func applyReference(to room: inout Room) throws {
-        guard let data = try? Data(contentsOf: url.appending(path: "gabarito.json")) else { return }
-        let pairs = try JSON.decoder.decode([String: Double].self, from: data)
-        for i in room.walls.indices { room.walls[i].tapeLength = pairs[room.walls[i].id.uuidString] }
+    public func marks() throws -> [ElectricalMark] { try jsonLines("marks.jsonl") }
+
+    public func writeReference(_ room: Room) throws {
+        try JSON.encoder.encode(Reference(room)).write(to: url.appending(path: "gabarito.json"), options: .atomic)
+    }
+
+    public func reference() throws -> Reference? {
+        let file = url.appending(path: "gabarito.json")
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return try JSON.decoder.decode(Reference.self, from: Data(contentsOf: file))
     }
 
     /// Apaga os quadros brutos e mantém o que descreve o cômodo.
@@ -215,11 +244,14 @@ public struct RecordedSession: FrameSource {
         try Data().write(to: url.appending(path: "poses.jsonl"))
     }
 
-    func poseLines() throws -> [PoseLine] {
-        let data = try Data(contentsOf: url.appending(path: "poses.jsonl"))
-        let lines = data.split(separator: UInt8(ascii: "\n"))
+    func poseLines() throws -> [PoseLine] { try jsonLines("poses.jsonl") }
+
+    private func jsonLines<T: Decodable>(_ name: String) throws -> [T] {
+        let file = url.appending(path: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+        let lines = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n"))
         return try lines.enumerated().compactMap { i, line in
-            do { return try JSON.decoder.decode(PoseLine.self, from: line) }
+            do { return try JSON.decoder.decode(T.self, from: line) }
             catch where i == lines.count - 1 { return nil }  // última linha cortada por uma queda
         }
     }

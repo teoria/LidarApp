@@ -93,5 +93,11 @@ public struct ProcessingParameters: Sendable {
     public var minColumnPoints = 20
     public var minColumnCoverage = 0.3
     public var cornerGap = 0.30
+    /// Célula do mapa de cobertura e pontos para contar como vista.
+    public var coverageCell = 0.25
+    public var minCellPoints: Int32 = 5
+    /// Visada que basta para achar uma tomada: de frente, a 1 ou 2 m, com folga.
+    public var electricalDistance = 0.5...2.3
+    public var electricalMinCosine = 0.7
     public init() {}
 }

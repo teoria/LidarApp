@@ -26,12 +26,17 @@ public struct RoomProcessor: Sendable {
         let low = zip(centers, reach).reduce(SIMD2(repeating: .infinity)) { simd_min($0, $1.0 - $1.1) }
         let high = zip(centers, reach).reduce(SIMD2(repeating: -.infinity)) { simd_max($0, $1.0 + $1.1) }
 
+        var floorSeen = PlaneCoverage(low, high, parameters), ceilingSeen = floorSeen
+
         for try await frame in source.frames() {
             try Task.checkCancellation()
+            let camera = SIMD3(plan(SIMD3(frame.pose[3][0], frame.pose[3][1], frame.pose[3][2])), Double(frame.pose[3][1]))
             frame.forEachPoint(parameters) { point in
                 let p = plan(point), y = Double(point.y)
                 var nearest = Double.infinity
-                for i in fitters.indices { nearest = min(nearest, fitters[i].add(p, y)) }
+                for i in fitters.indices { nearest = min(nearest, fitters[i].add(p, y, camera)) }
+                if abs(y - floorY) < 0.15 { floorSeen.add(p) }
+                if y > ceilingY - 0.5 { ceilingSeen.add(p) }  // inclui forro rebaixado
                 // Longe das paredes, para rodapé e sanca não entrarem no pé-direito.
                 if nearest > 0.3, p.x > low.x, p.y > low.y, p.x < high.x, p.y < high.y {
                     floorPeak.add(y)
@@ -41,6 +46,7 @@ public struct RoomProcessor: Sendable {
         }
 
         var lines = fitters.map { $0.fit() }
+        let hasDepth = fitters.contains { $0.coverage().0 != nil }
         let partner = joinCorners(&lines)
         let loop = largestLoop(lines, partner)
         var warnings: [String] = []
@@ -51,8 +57,14 @@ public struct RoomProcessor: Sendable {
                 partner[e].map { lines[$0 / 2].fitted } ?? false
             }
             let a = lines[i].start, b = lines[i].end
-            return Wall(id: walls[i].id, start: reversed ? b : a, end: reversed ? a : b,
-                        lengthOrigin: measured ? .measured : .deduced, inOutline: inOutline)
+            var wall = Wall(id: walls[i].id, start: reversed ? b : a, end: reversed ? a : b,
+                            lengthOrigin: measured ? .measured : .deduced, inOutline: inOutline)
+            // Parede sem nenhum ponto num scan que tem profundidade é 0% vista, e não "sem dado".
+            if hasDepth {
+                let c = fitters[i].coverage()
+                (wall.coverage, wall.electricalCoverage) = (c.0 ?? 0, c.1 ?? 0)
+            }
+            return wall
         }
         var result = (loop ?? []).map { wall($0.wall, reversed: $0.reversed, inOutline: true) }
         let inLoop = Set((loop ?? []).map(\.wall))
@@ -82,8 +94,21 @@ public struct RoomProcessor: Sendable {
         let unfitted = lines.filter { !$0.fitted }.count
         if unfitted > 0 { warnings.append("\(unfitted) parede(s) sem confirmação pela profundidade do LiDAR.") }
         if walls.contains(where: \.isCurved) { warnings.append("Há parede curva, desenhada como reta.") }
-        return Room(name: name, sessionID: sessionID, walls: result, openings: roomOpenings,
-                    ceilingHeight: height, isClosed: loop != nil, warnings: warnings)
+        let partial = result.indices.filter { result[$0].coverage.map { $0 < 0.7 } ?? false }
+        if !partial.isEmpty { warnings.append("Pouco vista: parede \(partial.map(wallTag).joined(separator: ", ")).") }
+
+        var room = Room(name: name, sessionID: sessionID, walls: result, openings: roomOpenings,
+                        ceilingHeight: height, isClosed: loop != nil)
+        room.floorLevel = floor ?? floorY
+        if room.isClosed {
+            let polygon = room.outline.map(\.start)
+            room.floorCoverage = floorSeen.fraction(inside: polygon)
+            room.ceilingCoverage = ceilingSeen.fraction(inside: polygon)
+            // O piso não gera aviso: debaixo de móvel é oclusão esperada.
+            if let c = room.ceilingCoverage, c < 0.7 { warnings.append("Só \(Int(c * 100))% do teto foi visto.") }
+        }
+        room.warnings = warnings
+        return room
     }
 
     /// Parede do RoomPlan dona do vão. Sem o vínculo, usa a mais próxima.
@@ -96,6 +121,16 @@ public struct RoomProcessor: Sendable {
         }
         guard let best = distances.indices.min(by: { distances[$0] < distances[$1] }), distances[best] < 0.3 else { return nil }
         return best
+    }
+
+    /// Paredes e pontas soltas de um scan em andamento, para o minimapa.
+    public func sketch(_ scan: SurfaceScan) -> (walls: [(SIMD2<Double>, SIMD2<Double>)], openEnds: [SIMD2<Double>]) {
+        var lines = scan.surfaces.filter { $0.kind == .wall }.map { w in
+            let c = plan(w.center), d = simd_normalize(plan(w.xAxis)) * Double(w.width / 2)
+            return WallLine(start: c - d, end: c + d, fitted: false)
+        }
+        let partner = joinCorners(&lines), ends = lines.flatMap { [$0.start, $0.end] }
+        return (lines.map { ($0.start, $0.end) }, ends.indices.filter { partner[$0] == nil }.map { ends[$0] })
     }
 
     // MARK: Cantos
@@ -166,12 +201,15 @@ private let binSize = 0.005
 /// O tamanho não cresce com o scan, e a ordem dos quadros não muda o resultado.
 struct WallFitter {
     private let center: SIMD2<Double>, direction: SIMD2<Double>, normal: SIMD2<Double>
+    private let height: Double
     private let half: Double, yRange: ClosedRange<Double>
     private let holes: [(s: ClosedRange<Double>, y: ClosedRange<Double>)]
     private let parameters: ProcessingParameters
     private let columns: Int, bins: Int
     private let columnSize = 0.05
     private var counts: [Int32]
+    private let bottomY: Double, cellColumns: Int, cellRows: Int
+    private var seen: [Int32], frontal: [Int32]
 
     init(_ wall: SurfaceScan.Surface, openings: [SurfaceScan.Surface], floorY: Double, ceilingY: Double,
          _ p: ProcessingParameters) {
@@ -191,18 +229,52 @@ struct WallFitter {
         columns = max(1, Int((2 * half / columnSize).rounded(.up)))
         bins = Int((2 * p.wallBand / binSize).rounded())
         counts = Array(repeating: 0, count: columns * bins)
+        bottomY = floorY
+        cellColumns = max(1, Int((2 * half / p.coverageCell).rounded()))
+        cellRows = max(1, Int(((ceilingY - floorY) / p.coverageCell).rounded()))
+        seen = Array(repeating: 0, count: cellColumns * cellRows)
+        frontal = seen
+        height = ceilingY - floorY
     }
 
     /// Devolve a distância do ponto à reta da parede.
-    mutating func add(_ p: SIMD2<Double>, _ y: Double) -> Double {
+    mutating func add(_ p: SIMD2<Double>, _ y: Double, _ camera: SIMD3<Double>) -> Double {
         let v = p - center, t = simd_dot(v, normal), distance = abs(t)
-        guard distance < parameters.wallBand, yRange.contains(y) else { return distance }
+        guard distance < parameters.wallBand else { return distance }
         let s = simd_dot(v, direction)
-        guard abs(s) < half - parameters.edgeMargin,
+        if abs(s) < half, y >= bottomY, y < bottomY + height {
+            let cell = cellIndex(s, y), ray = SIMD3(p, y) - camera, range = simd_length(ray)
+            seen[cell] += 1
+            if parameters.electricalDistance.contains(range),
+               abs(simd_dot(SIMD2(ray.x, ray.y), normal)) / range >= parameters.electricalMinCosine { frontal[cell] += 1 }
+        }
+        guard yRange.contains(y), abs(s) < half - parameters.edgeMargin,
               !holes.contains(where: { $0.s.contains(s) && $0.y.contains(y) }) else { return distance }
         let column = min(columns - 1, Int((s + half) / columnSize))
         counts[column * bins + min(bins - 1, Int((t + parameters.wallBand) / binSize))] += 1
         return distance
+    }
+
+    private func cellIndex(_ s: Double, _ y: Double) -> Int {
+        let c = min(cellColumns - 1, Int((s + half) / (2 * half) * Double(cellColumns)))
+        return min(cellRows - 1, Int((y - bottomY) / height * Double(cellRows))) * cellColumns + c
+    }
+
+    /// Fração das células vistas e das vistas de frente e de perto. As que caem num vão não contam.
+    func coverage() -> (Double?, Double?) {
+        guard seen.contains(where: { $0 > 0 }) else { return (nil, nil) }
+        var total = 0, any = 0, near = 0
+        for r in 0..<cellRows {
+            for c in 0..<cellColumns {
+                let s = (Double(c) + 0.5) / Double(cellColumns) * 2 * half - half
+                let y = bottomY + (Double(r) + 0.5) / Double(cellRows) * height
+                if holes.contains(where: { $0.s.contains(s) && $0.y.contains(y) }) { continue }
+                total += 1
+                if seen[r * cellColumns + c] >= parameters.minCellPoints { any += 1 }
+                if frontal[r * cellColumns + c] >= parameters.minCellPoints { near += 1 }
+            }
+        }
+        return total == 0 ? (nil, nil) : (Double(any) / Double(total), Double(near) / Double(total))
     }
 
     func fit() -> WallLine {
@@ -232,6 +304,45 @@ struct WallFitter {
         line.fitted = true
         return line
     }
+}
+
+/// Células do piso ou do teto vistas pela profundidade.
+struct PlaneCoverage {
+    private let low: SIMD2<Double>, cell: Double, columns: Int, rows: Int, minimum: Int32
+    private var counts: [Int32]
+    init(_ low: SIMD2<Double>, _ high: SIMD2<Double>, _ p: ProcessingParameters) {
+        self.low = low
+        cell = p.coverageCell
+        minimum = p.minCellPoints
+        columns = max(1, Int(((high.x - low.x) / cell).rounded(.up)))
+        rows = max(1, Int(((high.y - low.y) / cell).rounded(.up)))
+        counts = Array(repeating: 0, count: columns * rows)
+    }
+    mutating func add(_ p: SIMD2<Double>) {
+        let q = ((p - low) / cell).rounded(.down)
+        guard q.x >= 0, q.y >= 0, q.x < Double(columns), q.y < Double(rows) else { return }
+        counts[Int(q.y) * columns + Int(q.x)] += 1
+    }
+    func fraction(inside polygon: [SIMD2<Double>]) -> Double? {
+        guard counts.contains(where: { $0 > 0 }) else { return nil }
+        var total = 0, seen = 0
+        for r in 0..<rows {
+            for c in 0..<columns where contains(polygon, low + SIMD2(Double(c) + 0.5, Double(r) + 0.5) * cell) {
+                total += 1
+                if counts[r * columns + c] >= minimum { seen += 1 }
+            }
+        }
+        return total == 0 ? nil : Double(seen) / Double(total)
+    }
+}
+
+func contains(_ polygon: [SIMD2<Double>], _ p: SIMD2<Double>) -> Bool {
+    var inside = false
+    for e in polygon.indices {
+        let a = polygon[e], b = polygon[(e + 1) % polygon.count]
+        if (a.y > p.y) != (b.y > p.y), p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { inside.toggle() }
+    }
+    return inside
 }
 
 /// Altura mais frequente em torno de um valor esperado (piso ou teto).

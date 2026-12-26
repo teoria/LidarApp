@@ -28,7 +28,7 @@ private func maxError(_ room: Room) -> Double {
     #expect(abs(room.ceilingHeight.value - 2.7) < 0.02)
     #expect(room.ceilingHeight.origin == .measured)
     #expect(abs(room.area!.value - 11.72) < 0.15)
-    #expect(room.warnings.isEmpty)
+    #expect(room.warnings.isEmpty, "\(room.warnings)")
     // Sem a profundidade o mesmo cômodo reprova: o acerto vem do ajuste, não do RoomPlan simulado.
     #expect(maxError(try await RoomProcessor().process(s.scan, frames: NoFrames(), name: "Sala")) > 0.05)
 }
