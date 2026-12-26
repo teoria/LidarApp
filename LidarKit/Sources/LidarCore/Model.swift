@@ -1,0 +1,151 @@
+import Foundation
+import simd
+
+public enum Origin: String, Codable, Sendable {
+    case measured = "medido"
+    case deduced = "deduzido"
+    case manual = "manual"
+}
+
+/// Medida em metros com a origem do dado.
+public struct Measure: Codable, Sendable, Equatable {
+    public var value: Double
+    public var origin: Origin
+    public init(_ value: Double, _ origin: Origin) {
+        self.value = value
+        self.origin = origin
+    }
+}
+
+public struct Project: Codable, Sendable, Identifiable {
+    public static let currentFormat = 1
+    public var formatVersion = Project.currentFormat
+    public var id = UUID()
+    public var name: String
+    public var address = ""
+    public var createdAt = Date()
+    public var floors = [Floor(name: "Térreo")]
+    public init(name: String) { self.name = name }
+}
+
+public struct Floor: Codable, Sendable, Identifiable {
+    public var id = UUID()
+    public var name: String
+    public var rooms: [Room] = []
+    public init(name: String) { self.name = name }
+}
+
+public struct Room: Codable, Sendable, Identifiable {
+    public var id = UUID()
+    public var name: String
+    public var sessionID: UUID?
+    public var walls: [Wall]
+    public var openings: [Opening]
+    public var ceilingHeight: Measure
+    /// As paredes formam um polígono fechado. Sem isso não há área.
+    public var isClosed: Bool
+    public var warnings: [String] = []
+    public var reviewedAt: Date?
+
+    public init(name: String, sessionID: UUID? = nil, walls: [Wall], openings: [Opening],
+                ceilingHeight: Measure, isClosed: Bool, warnings: [String] = []) {
+        self.name = name
+        self.sessionID = sessionID
+        self.walls = walls
+        self.openings = openings
+        self.ceilingHeight = ceilingHeight
+        self.isClosed = isClosed
+        self.warnings = warnings
+    }
+
+    /// Paredes que formam o contorno, em ordem anti-horária.
+    public var outline: [Wall] { isClosed ? walls.filter(\.inOutline) : [] }
+
+    public var area: Measure? {
+        guard isClosed else { return nil }
+        return Measure(abs(signedArea(outline.map(\.start))), origin(of: outline))
+    }
+
+    public var perimeter: Measure? {
+        guard isClosed else { return nil }
+        return Measure(outline.reduce(0) { $0 + $1.length.value }, origin(of: outline))
+    }
+
+    private func origin(of walls: [Wall]) -> Origin {
+        walls.allSatisfy { $0.length.origin == .measured } ? .measured : .deduced
+    }
+}
+
+public struct Wall: Codable, Sendable, Identifiable {
+    public var id: UUID
+    /// Face interna, no plano da planta.
+    public var start: SIMD2<Double>
+    public var end: SIMD2<Double>
+    /// Origem do comprimento. O valor sai sempre dos cantos.
+    public var lengthOrigin: Origin
+    public var inOutline: Bool
+    /// Medida de trena digitada pelo usuário. Serve de gabarito e não altera a geometria.
+    public var tapeLength: Double?
+
+    public init(id: UUID, start: SIMD2<Double>, end: SIMD2<Double>, lengthOrigin: Origin, inOutline: Bool) {
+        self.id = id
+        self.start = start
+        self.end = end
+        self.lengthOrigin = lengthOrigin
+        self.inOutline = inOutline
+    }
+
+    public var length: Measure { Measure(simd_distance(start, end), lengthOrigin) }
+    public var direction: SIMD2<Double> { simd_normalize(end - start) }
+}
+
+public struct Opening: Codable, Sendable, Identifiable {
+    public enum Kind: String, Codable, Sendable, CaseIterable {
+        case door = "porta"
+        case window = "janela"
+        case opening = "vao"
+    }
+    public var id: UUID
+    public var wallID: UUID
+    public var kind: Kind
+    /// Distância do início da parede até o centro do vão.
+    public var center: Double
+    public var width: Measure
+    public var height: Measure
+    public var sill: Measure
+
+    public init(id: UUID, wallID: UUID, kind: Kind, center: Double, width: Measure, height: Measure, sill: Measure) {
+        self.id = id
+        self.wallID = wallID
+        self.kind = kind
+        self.center = center
+        self.width = width
+        self.height = height
+        self.sill = sill
+    }
+}
+
+/// Área com sinal: positiva quando os pontos estão em ordem anti-horária.
+public func signedArea(_ p: [SIMD2<Double>]) -> Double {
+    var sum = 0.0
+    for i in p.indices {
+        let a = p[i], b = p[(i + 1) % p.count]
+        sum += a.x * b.y - b.x * a.y
+    }
+    return sum / 2
+}
+
+/// Comparação das medidas do app com a trena.
+public struct TapeReport: Codable, Sendable, Equatable {
+    public var count: Int
+    public var meanError: Double
+    public var maxError: Double
+
+    public init?(_ walls: [Wall]) {
+        let errors = walls.compactMap { w in w.tapeLength.map { abs($0 - w.length.value) } }
+        guard !errors.isEmpty else { return nil }
+        count = errors.count
+        meanError = errors.reduce(0, +) / Double(errors.count)
+        maxError = errors.max()!
+    }
+}

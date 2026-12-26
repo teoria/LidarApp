@@ -1,0 +1,268 @@
+import Foundation
+import simd
+
+/// Transforma as superfícies do RoomPlan e a profundidade da sessão num cômodo com cotas.
+public struct RoomProcessor: Sendable {
+    public var parameters: ProcessingParameters
+    public init(parameters: ProcessingParameters = .init()) { self.parameters = parameters }
+
+    public func process(_ scan: SurfaceScan, frames source: some FrameSource, name: String,
+                        sessionID: UUID? = nil) async throws -> Room {
+        let surfaces = scan.surfaces.filter { $0.width > 0.05 && $0.height > 0.05 }
+        let walls = surfaces.filter { $0.kind == .wall }
+        guard !walls.isEmpty else { throw StoreError.missingSurfaces }
+        let openings = surfaces.filter { $0.kind != .wall }.compactMap { o in
+            hostWall(of: o, in: walls).map { (surface: o, wall: $0) }
+        }
+        let floorY = median(walls.map { Double($0.center.y - $0.height / 2) })
+        let ceilingY = median(walls.map { Double($0.center.y + $0.height / 2) })
+
+        var fitters = walls.enumerated().map { i, wall in
+            WallFitter(wall, openings: openings.filter { $0.wall == i }.map(\.surface),
+                       floorY: floorY, ceilingY: ceilingY, parameters)
+        }
+        var floorPeak = Peak(around: floorY), ceilingPeak = Peak(around: ceilingY)
+        let centers = walls.map { plan($0.center) }, reach = walls.map { Double($0.width / 2) }
+        let low = zip(centers, reach).reduce(SIMD2(repeating: .infinity)) { simd_min($0, $1.0 - $1.1) }
+        let high = zip(centers, reach).reduce(SIMD2(repeating: -.infinity)) { simd_max($0, $1.0 + $1.1) }
+
+        for try await frame in source.frames() {
+            try Task.checkCancellation()
+            frame.forEachPoint(parameters) { point in
+                let p = plan(point), y = Double(point.y)
+                var nearest = Double.infinity
+                for i in fitters.indices { nearest = min(nearest, fitters[i].add(p, y)) }
+                // Longe das paredes, para rodapé e sanca não entrarem no pé-direito.
+                if nearest > 0.3, p.x > low.x, p.y > low.y, p.x < high.x, p.y < high.y {
+                    floorPeak.add(y)
+                    ceilingPeak.add(y)
+                }
+            }
+        }
+
+        var lines = fitters.map { $0.fit() }
+        let partner = joinCorners(&lines)
+        let loop = largestLoop(lines, partner)
+        var warnings: [String] = []
+
+        func wall(_ i: Int, reversed: Bool, inOutline: Bool) -> Wall {
+            let ends = [2 * i, 2 * i + 1]
+            let measured = lines[i].fitted && ends.allSatisfy { e in
+                partner[e].map { lines[$0 / 2].fitted } ?? false
+            }
+            let a = lines[i].start, b = lines[i].end
+            return Wall(id: walls[i].id, start: reversed ? b : a, end: reversed ? a : b,
+                        lengthOrigin: measured ? .measured : .deduced, inOutline: inOutline)
+        }
+        var result = (loop ?? []).map { wall($0.wall, reversed: $0.reversed, inOutline: true) }
+        let inLoop = Set((loop ?? []).map(\.wall))
+        result += walls.indices.filter { !inLoop.contains($0) }.map { wall($0, reversed: false, inOutline: false) }
+
+        let floor = floorPeak.value, ceiling = ceilingPeak.value
+        let height = if let floor, let ceiling { Measure(ceiling - floor, .measured) }
+                     else { Measure(ceilingY - floorY, .deduced) }
+        let roomOpenings = openings.compactMap { o -> Opening? in
+            guard let host = result.first(where: { $0.id == walls[o.wall].id }) else { return nil }
+            let kind: Opening.Kind = switch o.surface.kind {
+                case .door: .door
+                case .window: .window
+                default: .opening
+            }
+            let sill = Double(o.surface.center.y - o.surface.height / 2) - (floor ?? floorY)
+            return Opening(id: o.surface.id, wallID: host.id, kind: kind,
+                           center: simd_dot(plan(o.surface.center) - host.start, host.direction),
+                           width: Measure(Double(o.surface.width), .deduced),
+                           height: Measure(Double(o.surface.height), .deduced),
+                           sill: Measure(kind == .window ? max(0, sill) : 0, .deduced))
+        }
+
+        if loop == nil { warnings.append("O cômodo não fechou. Falta escanear parte das paredes.") }
+        let loose = walls.count - inLoop.count
+        if loop != nil, loose > 0 { warnings.append("\(loose) parede(s) fora do contorno principal.") }
+        let unfitted = lines.filter { !$0.fitted }.count
+        if unfitted > 0 { warnings.append("\(unfitted) parede(s) sem confirmação pela profundidade do LiDAR.") }
+        if walls.contains(where: \.isCurved) { warnings.append("Há parede curva, desenhada como reta.") }
+        return Room(name: name, sessionID: sessionID, walls: result, openings: roomOpenings,
+                    ceilingHeight: height, isClosed: loop != nil, warnings: warnings)
+    }
+
+    /// Parede do RoomPlan dona do vão. Sem o vínculo, usa a mais próxima.
+    private func hostWall(of opening: SurfaceScan.Surface, in walls: [SurfaceScan.Surface]) -> Int? {
+        if let i = walls.firstIndex(where: { $0.id == opening.parentID }) { return i }
+        let p = plan(opening.center)
+        let distances = walls.map { w -> Double in
+            let d = simd_normalize(plan(w.xAxis)), v = p - plan(w.center), half = Double(w.width / 2)
+            return simd_length(v - d * min(max(simd_dot(v, d), -half), half))
+        }
+        guard let best = distances.indices.min(by: { distances[$0] < distances[$1] }), distances[best] < 0.3 else { return nil }
+        return best
+    }
+
+    // MARK: Cantos
+
+    /// Une as pontas próximas e leva cada par à interseção das retas. A ponta 2i é o início da parede i, e 2i+1 o fim.
+    private func joinCorners(_ lines: inout [WallLine]) -> [Int?] {
+        let ends = lines.flatMap { [$0.start, $0.end] }
+        var pairs: [(a: Int, b: Int, distance: Double)] = []
+        for a in ends.indices {
+            for b in ends.indices where b > a && b / 2 != a / 2 {
+                let d = simd_distance(ends[a], ends[b])
+                if d <= parameters.cornerGap { pairs.append((a, b, d)) }
+            }
+        }
+        var partner = [Int?](repeating: nil, count: ends.count)
+        let original = lines
+        for pair in pairs.sorted(by: { ($0.distance, $0.a, $0.b) < ($1.distance, $1.a, $1.b) })
+        where partner[pair.a] == nil && partner[pair.b] == nil {
+            partner[pair.a] = pair.b
+            partner[pair.b] = pair.a
+            let corner = corner(original[pair.a / 2], original[pair.b / 2], near: (ends[pair.a] + ends[pair.b]) / 2)
+            for end in [pair.a, pair.b] {
+                if end % 2 == 0 { lines[end / 2].start = corner } else { lines[end / 2].end = corner }
+            }
+        }
+        return partner
+    }
+
+    private func corner(_ a: WallLine, _ b: WallLine, near middle: SIMD2<Double>) -> SIMD2<Double> {
+        let da = simd_normalize(a.end - a.start), db = simd_normalize(b.end - b.start)
+        let cross = da.x * db.y - da.y * db.x
+        guard abs(cross) > 0.17 else { return middle }  // menos de 10 graus: a interseção é instável
+        let v = b.start - a.start
+        let p = a.start + da * ((v.x * db.y - v.y * db.x) / cross)
+        return simd_distance(p, middle) < 0.5 ? p : middle
+    }
+
+    /// Contorno fechado de maior área, em ordem anti-horária.
+    private func largestLoop(_ lines: [WallLine], _ partner: [Int?]) -> [(wall: Int, reversed: Bool)]? {
+        var visited = Set<Int>(), best: [(wall: Int, reversed: Bool)]?, bestArea = 0.0
+        for first in lines.indices where !visited.contains(first) {
+            var loop: [(wall: Int, reversed: Bool)] = [], entry = 2 * first
+            while visited.insert(entry / 2).inserted {
+                loop.append((entry / 2, entry % 2 == 1))
+                guard let next = partner[entry ^ 1] else { loop = []; break }
+                entry = next
+            }
+            guard loop.count >= 3, entry == 2 * first else { continue }
+            let area = signedArea(loop.map { $0.reversed ? lines[$0.wall].end : lines[$0.wall].start })
+            if abs(area) > bestArea {
+                bestArea = abs(area)
+                best = area > 0 ? loop : loop.reversed().map { ($0.wall, !$0.reversed) }
+            }
+        }
+        return best
+    }
+}
+
+struct WallLine {
+    var start: SIMD2<Double>
+    var end: SIMD2<Double>
+    var fitted: Bool
+}
+
+private let binSize = 0.005
+
+/// Acumula os pontos perto de uma parede num histograma e ajusta a reta da face.
+/// O tamanho não cresce com o scan, e a ordem dos quadros não muda o resultado.
+struct WallFitter {
+    private let center: SIMD2<Double>, direction: SIMD2<Double>, normal: SIMD2<Double>
+    private let half: Double, yRange: ClosedRange<Double>
+    private let holes: [(s: ClosedRange<Double>, y: ClosedRange<Double>)]
+    private let parameters: ProcessingParameters
+    private let columns: Int, bins: Int
+    private let columnSize = 0.05
+    private var counts: [Int32]
+
+    init(_ wall: SurfaceScan.Surface, openings: [SurfaceScan.Surface], floorY: Double, ceilingY: Double,
+         _ p: ProcessingParameters) {
+        let center = plan(wall.center), direction = simd_normalize(plan(wall.xAxis))
+        self.center = center
+        self.direction = direction
+        normal = SIMD2(-direction.y, direction.x)
+        half = Double(wall.width / 2)
+        let bottom = floorY + p.baseboardBand
+        yRange = bottom...max(bottom, ceilingY - p.ceilingBand)
+        holes = openings.map { o in
+            let s = simd_dot(plan(o.center) - center, direction), y = Double(o.center.y)
+            let w = Double(o.width / 2) + p.edgeMargin, h = Double(o.height / 2) + p.edgeMargin
+            return (s - w...s + w, y - h...y + h)
+        }
+        parameters = p
+        columns = max(1, Int((2 * half / columnSize).rounded(.up)))
+        bins = Int((2 * p.wallBand / binSize).rounded())
+        counts = Array(repeating: 0, count: columns * bins)
+    }
+
+    /// Devolve a distância do ponto à reta da parede.
+    mutating func add(_ p: SIMD2<Double>, _ y: Double) -> Double {
+        let v = p - center, t = simd_dot(v, normal), distance = abs(t)
+        guard distance < parameters.wallBand, yRange.contains(y) else { return distance }
+        let s = simd_dot(v, direction)
+        guard abs(s) < half - parameters.edgeMargin,
+              !holes.contains(where: { $0.s.contains(s) && $0.y.contains(y) }) else { return distance }
+        let column = min(columns - 1, Int((s + half) / columnSize))
+        counts[column * bins + min(bins - 1, Int((t + parameters.wallBand) / binSize))] += 1
+        return distance
+    }
+
+    func fit() -> WallLine {
+        var line = WallLine(start: center - direction * half, end: center + direction * half, fitted: false)
+        var samples: [(s: Double, t: Double)] = []
+        for c in 0..<columns {
+            if let peak = histogramPeak(counts[c * bins..<(c + 1) * bins], minimum: parameters.minColumnPoints) {
+                samples.append(((Double(c) + 0.5) * columnSize - half, peak * binSize - parameters.wallBand))
+            }
+        }
+        guard Double(samples.count) >= Double(columns) * parameters.minColumnCoverage else { return line }
+        // Theil-Sen: aguenta até 29% de colunas tomadas por quadro, cortina ou móvel.
+        var slope = 0.0
+        if let first = samples.first, let last = samples.last, last.s - first.s > 0.5 {
+            var slopes: [Double] = []
+            for i in samples.indices {
+                for j in samples.indices where samples[j].s - samples[i].s > 0.25 {
+                    slopes.append((samples[j].t - samples[i].t) / (samples[j].s - samples[i].s))
+                }
+            }
+            slope = median(slopes)
+        }
+        guard abs(slope) < 0.1 else { return line }  // mais de 6 graus de diferença: não é a mesma parede
+        let offset = median(samples.map { $0.t - slope * $0.s })
+        line.start += normal * (offset - slope * half)
+        line.end += normal * (offset + slope * half)
+        line.fitted = true
+        return line
+    }
+}
+
+/// Altura mais frequente em torno de um valor esperado (piso ou teto).
+struct Peak {
+    private let base: Double
+    private var counts = [Int32](repeating: 0, count: 60)
+    init(around y: Double) { base = y - 0.15 }
+    mutating func add(_ y: Double) {
+        let i = Int(((y - base) / binSize).rounded(.down))
+        if counts.indices.contains(i) { counts[i] += 1 }
+    }
+    var value: Double? { histogramPeak(counts[...], minimum: 500).map { base + $0 * binSize } }
+}
+
+/// Posição do pico, em unidades de compartimento: centro de massa da janela de 7 com mais pontos.
+private func histogramPeak(_ counts: ArraySlice<Int32>, minimum: Int) -> Double? {
+    let c = Array(counts), window = 7
+    guard c.count >= window else { return nil }
+    var sum = c[0..<window].reduce(0) { $0 + Int($1) }
+    var best = sum, start = 0
+    for i in 1...(c.count - window) {
+        sum += Int(c[i + window - 1]) - Int(c[i - 1])
+        if sum > best { (best, start) = (sum, i) }
+    }
+    guard best >= minimum else { return nil }
+    let moment = (start..<start + window).reduce(0.0) { $0 + (Double($1) + 0.5) * Double(c[$1]) }
+    return moment / Double(best)
+}
+
+func median(_ values: [Double]) -> Double {
+    guard !values.isEmpty else { return 0 }
+    let v = values.sorted(), m = v.count / 2
+    return v.count % 2 == 1 ? v[m] : (v[m - 1] + v[m]) / 2
+}

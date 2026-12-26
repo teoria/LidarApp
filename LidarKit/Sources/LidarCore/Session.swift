@@ -1,0 +1,314 @@
+import CoreImage
+import Foundation
+import simd
+
+public struct RecordingPolicy: Codable, Sendable, Equatable {
+    public enum Retention: String, Codable, Sendable { case keep = "manter", deleteAfterProcessing = "apagarAposProcessar" }
+    public var framesPerSecond = 5.0
+    /// Grava o RGB a cada tantos quadros. Zero desliga.
+    public var rgbEvery = 2
+    public var retention = Retention.keep
+    public init() {}
+}
+
+public struct SessionManifest: Codable, Sendable {
+    public static let currentFormat = 1
+    public var formatVersion = SessionManifest.currentFormat
+    public var id = UUID()
+    public var device: String
+    public var systemVersion: String
+    public var appVersion: String
+    public var createdAt = Date()
+    public var policy: RecordingPolicy
+    public init(device: String, systemVersion: String, appVersion: String, policy: RecordingPolicy = .init()) {
+        self.device = device
+        self.systemVersion = systemVersion
+        self.appVersion = appVersion
+        self.policy = policy
+    }
+}
+
+public enum StoreError: LocalizedError, Equatable {
+    case newerFormat(found: Int, supported: Int)
+    case corruptFrame(Int)
+    case missingSurfaces
+    public var errorDescription: String? {
+        switch self {
+        case .newerFormat(let found, let supported):
+            "Arquivo no formato \(found), mais novo que o \(supported) aceito por esta versão. Atualize o app."
+        case .corruptFrame(let i): "O quadro \(i) da gravação está danificado."
+        case .missingSurfaces: "A gravação terminou antes de o app reconhecer alguma parede."
+        }
+    }
+}
+
+struct PoseLine: Codable {
+    var index: Int
+    var timestamp: Double
+    var pose: [Float]
+    var intrinsics: [Float]
+    var imageSize: [Int]
+    var tracking: Tracking
+    var depthSize: [Int]?
+    var hasImage: Bool
+}
+
+struct EventLine: Codable {
+    var date: Date
+    var name: String
+    var detail: String
+}
+
+struct VersionOnly: Decodable { var formatVersion: Int }
+
+func readVersioned<T: Decodable>(_ type: T.Type, at url: URL, supported: Int) throws -> T {
+    let data = try Data(contentsOf: url)
+    let found = try JSON.decoder.decode(VersionOnly.self, from: data).formatVersion
+    guard found <= supported else { throw StoreError.newerFormat(found: found, supported: supported) }
+    return try JSON.decoder.decode(type, from: data)
+}
+
+public enum JSON {
+    public static var encoder: JSONEncoder {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return e
+    }
+    public static var decoder: JSONDecoder {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }
+}
+
+/// Grava a sessão quadro a quadro. Os arquivos do quadro vêm antes da linha em `poses.jsonl`,
+/// então uma queda do app perde no máximo o quadro em andamento.
+public actor SessionRecorder {
+    public nonisolated let url: URL
+    public nonisolated let manifest: SessionManifest
+    public private(set) var frameCount = 0
+    private let poses: FileHandle
+    private let events: FileHandle
+    private let context = CIContext()
+
+    /// Cria a pasta `<id>.lidarsession` dentro de `directory`.
+    public init(in directory: URL, manifest: SessionManifest) throws {
+        self.manifest = manifest
+        let url = directory.appending(path: "\(manifest.id.uuidString).lidarsession", directoryHint: .isDirectory)
+        self.url = url
+        let fm = FileManager.default
+        for sub in ["frames", "mesh"] {
+            try fm.createDirectory(at: url.appending(path: sub), withIntermediateDirectories: true)
+        }
+        try JSON.encoder.encode(manifest).write(to: url.appending(path: "manifest.json"), options: .atomic)
+        func open(_ name: String) throws -> FileHandle {
+            let file = url.appending(path: name)
+            try Data().write(to: file)
+            return try FileHandle(forWritingTo: file)
+        }
+        poses = try open("poses.jsonl")
+        events = try open("events.jsonl")
+    }
+
+    public func record(_ frame: Frame) throws {
+        let index = frameCount
+        if let depth = frame.depth {
+            try depth.values.withUnsafeBytes { try compress(Data($0)) }.write(to: frameURL(url, index, "depth"))
+            try compress(Data(depth.confidence)).write(to: frameURL(url, index, "conf"))
+        }
+        var hasImage = false
+        if manifest.policy.rgbEvery > 0, index % manifest.policy.rgbEvery == 0, case .pixels(let buffer)? = frame.image {
+            try context.writeJPEGRepresentation(of: CIImage(cvPixelBuffer: buffer), to: frameURL(url, index, "jpg"),
+                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            hasImage = true
+        }
+        try append(PoseLine(index: index, timestamp: frame.timestamp,
+                            pose: (0..<4).flatMap { c in (0..<4).map { frame.pose[c][$0] } },
+                            intrinsics: (0..<3).flatMap { c in (0..<3).map { frame.intrinsics[c][$0] } },
+                            imageSize: [frame.imageSize.x, frame.imageSize.y], tracking: frame.tracking,
+                            depthSize: frame.depth.map { [$0.width, $0.height] }, hasImage: hasImage), to: poses)
+        frameCount += 1
+    }
+
+    public func event(_ name: String, _ detail: String = "") {
+        try? append(EventLine(date: Date(), name: name, detail: detail), to: events)
+    }
+
+    /// Regrava um arquivo inteiro de forma atômica: `surfaces.json`, `roomplan.json`, `worldmap`.
+    public func write(_ data: Data, to name: String) throws {
+        try data.write(to: url.appending(path: name), options: .atomic)
+    }
+
+    public func write(_ surfaces: SurfaceScan) throws { try write(JSON.encoder.encode(surfaces), to: "surfaces.json") }
+
+    public func write(_ mesh: MeshChunk) throws { try write(mesh.encoded(), to: "mesh/\(mesh.id.uuidString).mesh") }
+
+    /// O ARKit funde âncoras. A malha gravada não pode manter as que sumiram.
+    public func removeMesh(_ id: UUID) {
+        try? FileManager.default.removeItem(at: url.appending(path: "mesh/\(id.uuidString).mesh"))
+    }
+
+    public func close() throws {
+        try poses.synchronize()
+        try poses.close()
+        try events.close()
+    }
+
+    private func append(_ line: some Encodable, to handle: FileHandle) throws {
+        try handle.write(contentsOf: JSON.encoder.encode(line) + Data("\n".utf8))
+    }
+}
+
+private func frameURL(_ session: URL, _ index: Int, _ ext: String) -> URL {
+    session.appending(path: "frames/\(String(format: "%06d", index)).\(ext)")
+}
+
+private func compress(_ data: Data) throws -> Data { try (data as NSData).compressed(using: .lzfse) as Data }
+private func decompress(_ url: URL) throws -> Data {
+    try (Data(contentsOf: url) as NSData).decompressed(using: .lzfse) as Data
+}
+
+/// Sessão gravada em disco, lida um quadro por vez.
+public struct RecordedSession: FrameSource {
+    public let url: URL
+    public let manifest: SessionManifest
+
+    public init(url: URL) throws {
+        self.url = url
+        manifest = try readVersioned(SessionManifest.self, at: url.appending(path: "manifest.json"),
+                                     supported: SessionManifest.currentFormat)
+    }
+
+    public func surfaces() throws -> SurfaceScan {
+        guard let data = try? Data(contentsOf: url.appending(path: "surfaces.json")) else { throw StoreError.missingSurfaces }
+        return try JSON.decoder.decode(SurfaceScan.self, from: data)
+    }
+
+    public func mesh() throws -> [MeshChunk] {
+        let folder = url.appending(path: "mesh")
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "mesh" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .map { try MeshChunk(id: UUID(uuidString: $0.deletingPathExtension().lastPathComponent) ?? UUID(),
+                                 data: Data(contentsOf: $0)) }
+    }
+
+    public func frameCount() throws -> Int { try poseLines().count }
+
+    /// Medidas de trena por parede. É o gabarito do replay.
+    public func writeReference(_ room: Room) throws {
+        let pairs = room.walls.reduce(into: [String: Double]()) { $0[$1.id.uuidString] = $1.tapeLength }
+        try JSON.encoder.encode(pairs).write(to: url.appending(path: "gabarito.json"), options: .atomic)
+    }
+
+    public func applyReference(to room: inout Room) throws {
+        guard let data = try? Data(contentsOf: url.appending(path: "gabarito.json")) else { return }
+        let pairs = try JSON.decoder.decode([String: Double].self, from: data)
+        for i in room.walls.indices { room.walls[i].tapeLength = pairs[room.walls[i].id.uuidString] }
+    }
+
+    /// Apaga os quadros brutos e mantém o que descreve o cômodo.
+    public func deleteRaw() throws {
+        for name in ["frames", "mesh"] { try FileManager.default.removeItem(at: url.appending(path: name)) }
+        try Data().write(to: url.appending(path: "poses.jsonl"))
+    }
+
+    func poseLines() throws -> [PoseLine] {
+        let data = try Data(contentsOf: url.appending(path: "poses.jsonl"))
+        let lines = data.split(separator: UInt8(ascii: "\n"))
+        return try lines.enumerated().compactMap { i, line in
+            do { return try JSON.decoder.decode(PoseLine.self, from: line) }
+            catch where i == lines.count - 1 { return nil }  // última linha cortada por uma queda
+        }
+    }
+
+    public func frames() -> AsyncThrowingStream<Frame, Error> {
+        let result = Result { try poseLines() }
+        nonisolated(unsafe) var next = 0  // o stream chama o fechamento em série
+        return AsyncThrowingStream {
+            let lines = try result.get()
+            guard next < lines.count else { return nil }
+            defer { next += 1 }
+            return try frame(lines[next])
+        }
+    }
+
+    private func frame(_ line: PoseLine) throws -> Frame {
+        guard line.pose.count == 16, line.intrinsics.count == 9, line.imageSize.count == 2,
+              line.imageSize.allSatisfy({ $0 > 0 }) else { throw StoreError.corruptFrame(line.index) }
+        var depth: Frame.Depth?
+        if let size = line.depthSize {
+            guard size.count == 2, let values = try? decompress(frameURL(url, line.index, "depth")),
+                  let confidence = try? decompress(frameURL(url, line.index, "conf")),
+                  size.allSatisfy({ (1...8192).contains($0) }),
+                  values.count == size[0] * size[1] * 4, confidence.count == size[0] * size[1]
+            else { throw StoreError.corruptFrame(line.index) }
+            depth = Frame.Depth(width: size[0], height: size[1], values: values.array(of: Float.self),
+                                confidence: [UInt8](confidence))
+        }
+        let p = line.pose, k = line.intrinsics
+        return Frame(
+            timestamp: line.timestamp,
+            pose: simd_float4x4(columns: (SIMD4(p[0], p[1], p[2], p[3]), SIMD4(p[4], p[5], p[6], p[7]),
+                                          SIMD4(p[8], p[9], p[10], p[11]), SIMD4(p[12], p[13], p[14], p[15]))),
+            intrinsics: simd_float3x3(columns: (SIMD3(k[0], k[1], k[2]), SIMD3(k[3], k[4], k[5]), SIMD3(k[6], k[7], k[8]))),
+            imageSize: SIMD2(line.imageSize[0], line.imageSize[1]), tracking: line.tracking, depth: depth,
+            image: line.hasImage ? .file(frameURL(url, line.index, "jpg")) : nil)
+    }
+}
+
+extension Data {
+    func array<T: BitwiseCopyable>(of: T.Type) -> [T] {
+        [T](unsafeUninitializedCapacity: count / MemoryLayout<T>.stride) { buffer, n in
+            n = copyBytes(to: UnsafeMutableRawBufferPointer(buffer)) / MemoryLayout<T>.stride
+        }
+    }
+}
+
+/// Uma âncora de malha do ARKit.
+public struct MeshChunk: Sendable, Equatable {
+    public var id: UUID
+    public var transform: simd_float4x4
+    /// x, y, z por vértice, em coordenadas da âncora.
+    public var vertices: [Float]
+    /// Três índices por triângulo.
+    public var indices: [UInt32]
+    /// `ARMeshClassification` por triângulo. Pode vir vazio.
+    public var classes: [UInt8]
+
+    public init(id: UUID, transform: simd_float4x4, vertices: [Float], indices: [UInt32], classes: [UInt8]) {
+        self.id = id
+        self.transform = transform
+        self.vertices = vertices
+        self.indices = indices
+        self.classes = classes
+    }
+
+    func encoded() -> Data {
+        var data = Data()
+        func put<T>(_ a: [T]) { a.withUnsafeBytes { data.append(contentsOf: $0) } }
+        put([UInt32(vertices.count), UInt32(indices.count), UInt32(classes.count)])
+        put((0..<4).flatMap { c in (0..<4).map { transform[c][$0] } })
+        put(vertices)
+        put(indices)
+        put(classes)
+        return data
+    }
+
+    init(id: UUID, data: Data) throws {
+        let header = 12 + 64
+        guard data.count >= header else { throw CocoaError(.fileReadCorruptFile) }
+        let data = Data(data)
+        let n = data[0..<12].array(of: UInt32.self).map(Int.init)
+        let v = header + n[0] * 4, i = v + n[1] * 4
+        guard data.count == i + n[2] else { throw CocoaError(.fileReadCorruptFile) }
+        let t = data[12..<header].array(of: Float.self)
+        self.init(id: id,
+                  transform: simd_float4x4(columns: (SIMD4(t[0], t[1], t[2], t[3]), SIMD4(t[4], t[5], t[6], t[7]),
+                                                     SIMD4(t[8], t[9], t[10], t[11]), SIMD4(t[12], t[13], t[14], t[15]))),
+                  vertices: data[header..<v].array(of: Float.self),
+                  indices: data[v..<i].array(of: UInt32.self), classes: [UInt8](data[i...]))
+    }
+}
