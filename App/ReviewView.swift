@@ -9,6 +9,7 @@ struct ReviewView: View {
     @Environment(Library.self) private var library
     @State private var pdf: SharedPDF?
     @State private var error: String?
+    @FocusState private var editing: Bool
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -37,7 +38,7 @@ struct ReviewView: View {
                         Spacer()
                         Text(metres(wall.length)).monospacedDigit()
                         TextField("trena", value: $wall.tapeLength, format: number)
-                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
+                            .keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing).frame(width: 80)
                             .accessibilityLabel("Medida de trena da parede \(tag)")
                     }
                 }
@@ -71,8 +72,13 @@ struct ReviewView: View {
         .navigationTitle(room.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // O teclado decimal não tem tecla de retorno, e o valor só entra quando o campo perde o foco.
+            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { editing = false } }
             ToolbarItem(placement: .bottomBar) {
-                Button("Concluir revisão e emitir PDF", action: emit).buttonStyle(.borderedProminent)
+                Button("Concluir revisão e emitir PDF") {
+                    editing = false
+                    Task { try? await Task.sleep(for: .seconds(0.1)); emit() }  // deixa o campo em edição gravar
+                }.buttonStyle(.borderedProminent)
             }
         }
         .onDisappear { library.upsert(room, in: projectID) }
@@ -90,7 +96,7 @@ struct ReviewView: View {
             TextField(title, value: Binding(get: { m.wrappedValue.value }, set: { v in
                 guard v >= 0, v < 100, abs(v - m.wrappedValue.value) > 0.0005 else { return }
                 m.wrappedValue = Measure(v, .manual)
-            }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            }), format: number).keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing)
         }
     }
 
