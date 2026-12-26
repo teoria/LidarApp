@@ -38,7 +38,7 @@ struct ProjectsView: View {
             .navigationDestination(for: UUID.self) { ProjectView(projectID: $0) }
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Novo projeto", systemImage: "plus") { name = ""; creating = true }.labelStyle(.titleAndIcon)
+                    Button("Novo projeto") { name = ""; creating = true }.buttonStyle(.borderedProminent)
                 }
             }
             .alert("Novo projeto", isPresented: $creating) {
@@ -110,8 +110,8 @@ struct ProjectView: View {
             .navigationTitle(project.name)
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Escanear cômodo", systemImage: "camera.viewfinder") { preparing = true }
-                        .labelStyle(.titleAndIcon).buttonStyle(.borderedProminent)
+                    Button("Escanear cômodo") { preparing = true }
+                        .buttonStyle(.borderedProminent)
                         .disabled(!RoomCaptureSession.isSupported || working)
                 }
             }

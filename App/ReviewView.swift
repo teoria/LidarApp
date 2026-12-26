@@ -9,7 +9,6 @@ struct ReviewView: View {
     @Environment(Library.self) private var library
     @State private var pdf: SharedPDF?
     @State private var error: String?
-    @FocusState private var editing: Bool
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -17,7 +16,7 @@ struct ReviewView: View {
     var body: some View {
         Form {
             if let project = library.project(projectID), let data = try? FloorPlanPDF.render(project: project, room: room, preview: true) {
-                Section { PDFPreview(data: data).frame(height: 260).listRowInsets(EdgeInsets()).accessibilityLabel("Prévia da planta") }
+                Section { PDFThumbnail(data: data, title: "Planta") }
             }
             if !room.warnings.isEmpty {
                 Section("Pendências") {
@@ -38,7 +37,7 @@ struct ReviewView: View {
                         Spacer()
                         Text(metres(wall.length)).monospacedDigit()
                         TextField("trena", value: $wall.tapeLength, format: number)
-                            .keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing).frame(width: 80)
+                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
                             .accessibilityLabel("Medida de trena da parede \(tag)")
                     }
                 }
@@ -105,10 +104,10 @@ struct ReviewView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // O teclado decimal não tem tecla de retorno, e o valor só entra quando o campo perde o foco.
-            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { editing = false } }
+            ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } }
             ToolbarItem(placement: .bottomBar) {
                 Button("Concluir revisão e emitir PDF") {
-                    editing = false
+                    endEditing()
                     Task { try? await Task.sleep(for: .seconds(0.1)); emit() }  // deixa o campo em edição gravar
                 }.buttonStyle(.borderedProminent)
             }
@@ -130,7 +129,7 @@ struct ReviewView: View {
             TextField(title, value: Binding(get: { m.wrappedValue.value }, set: { v in
                 guard v >= 0, v < 100, abs(v - m.wrappedValue.value) > 0.0005 else { return }
                 m.wrappedValue = Measure(v, .manual)
-            }), format: number).keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing)
+            }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
         }
     }
 
@@ -144,6 +143,24 @@ struct ReviewView: View {
             try FloorPlanPDF.render(project: project, room: room).write(to: url, options: .atomic)
             pdf = SharedPDF(url: url)
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Prévia da primeira página dentro de um formulário; o toque abre em tela cheia, com zoom.
+/// É imagem porque um PDFView na mesma tela tira o foco dos campos, e eles não aceitam digitação.
+struct PDFThumbnail: View {
+    let data: Data
+    let title: String
+
+    var body: some View {
+        if let page = PDFDocument(data: data)?.page(at: 0) {
+            NavigationLink {
+                PDFPreview(data: data).ignoresSafeArea(edges: .bottom).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            } label: {
+                Image(uiImage: page.thumbnail(of: CGSize(width: 1200, height: 1200), for: .mediaBox))
+                    .resizable().scaledToFit().accessibilityLabel("Prévia: \(title)")
+            }
+        }
     }
 }
 
@@ -167,4 +184,9 @@ private struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: [url], applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// Fecha o teclado, o que grava o campo em edição.
+@MainActor func endEditing() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }

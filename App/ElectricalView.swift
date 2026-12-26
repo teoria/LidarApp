@@ -12,7 +12,7 @@ struct ElectricalView: View {
         List {
             if let project = library.project(projectID),
                let data = try? FloorPlanPDF.render(project: project, room: room, sheet: .electrical, preview: true) {
-                Section { PDFPreview(data: data).frame(height: 260).listRowInsets(EdgeInsets()).accessibilityLabel("Prévia da planta de pontos elétricos") }
+                Section { PDFThumbnail(data: data, title: "Planta de pontos elétricos") }
             }
             let unverified = room.walls.indices.filter { !room.walls[$0].isElectricallyVerified }
             if !unverified.isEmpty {
@@ -36,7 +36,7 @@ struct ElectricalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
-                Button("Acrescentar ponto", systemImage: "plus") { adding = true }.labelStyle(.titleAndIcon).disabled(room.walls.isEmpty)
+                Button("Acrescentar ponto") { adding = true }.disabled(room.walls.isEmpty)
             }
         }
         .sheet(isPresented: $adding) { AddPointView(room: room) { room.electricalPoints.append($0) } }
@@ -76,7 +76,6 @@ private struct PointView: View {
     let room: Room
     let photo: URL?
     @State private var image: UIImage?
-    @FocusState private var editing: Bool
 
     var body: some View {
         Form {
@@ -94,12 +93,12 @@ private struct PointView: View {
                         guard v >= 0, v < 20, abs(v - point.height.value) > 0.0005 else { return }
                         point.height = Measure(v, .manual)
                     }), format: .number.precision(.fractionLength(2)).locale(Locale(identifier: "pt_BR")))
-                        .keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                 }
             }
             Section {
-                TextField("Circuito", text: $point.circuit).focused($editing)
-                TextField("Tensão", text: $point.voltage).focused($editing)
+                TextField("Circuito", text: $point.circuit)
+                TextField("Tensão", text: $point.voltage)
             } header: { Text("Informado por você") } footer: { Text("O app não mede circuito nem tensão.") }
             Section {
                 Button("Confirmar ponto") { point.status = .confirmed }.disabled(point.status == .confirmed)
@@ -107,7 +106,7 @@ private struct PointView: View {
             }
         }
         .navigationTitle(point.kind.name)
-        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { editing = false } } }
+        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } } }
         .task { image = photo.flatMap(Self.crop) }
     }
 
@@ -128,7 +127,6 @@ private struct AddPointView: View {
     @State private var wall: UUID?
     @State private var along = 0.5
     @State private var height = 0.3
-    @FocusState private var editing: Bool
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2)).locale(Locale(identifier: "pt_BR"))
     private var chosen: Wall? { room.walls.first { $0.id == wall } ?? room.walls.first }
     private var valid: Bool { chosen.map { (0...$0.length.value).contains(along) } ?? false && (0...room.ceilingHeight.value + 0.05).contains(height) }
@@ -147,10 +145,10 @@ private struct AddPointView: View {
                 }
                 Section {
                     LabeledContent("Distância do canto") {
-                        TextField("Distância", value: $along, format: number).keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing)
+                        TextField("Distância", value: $along, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                     }
                     LabeledContent("Altura do piso") {
-                        TextField("Altura", value: $height, format: number).keyboardType(.decimalPad).focused($editing).multilineTextAlignment(.trailing)
+                        TextField("Altura", value: $height, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                     }
                     HStack {
                         ForEach([("Baixa", 0.3), ("Média", 1.1), ("Alta", 2.1)], id: \.0) { name, h in
@@ -163,7 +161,7 @@ private struct AddPointView: View {
             }
             .navigationTitle("Novo ponto")
             .toolbar {
-                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { editing = false } }
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Acrescentar") {

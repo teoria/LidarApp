@@ -10,6 +10,7 @@ Levantamento de interiores com LiDAR. Esta é a fase 1: um cômodo, do scan à p
 ```sh
 scripts/test.sh        # testes do pacote
 scripts/typecheck.sh   # confere os tipos do app sem Xcode
+scripts/simulador.sh   # compila, instala e abre no Simulador
 ```
 
 Replay de uma sessão gravada, com métricas em JSON:
