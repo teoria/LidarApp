@@ -1,3 +1,4 @@
+import CoreVideo
 import Foundation
 import simd
 
@@ -14,6 +15,10 @@ public struct SyntheticRoom: FrameSource {
     public var surfaceError = 0.0
     public var positions = [SIMD2(1.3, 1.0), SIMD2(3.2, 0.9), SIMD2(1.3, 2.5)]
     public var seed: UInt64 = 1
+    /// Pixels da imagem por pixel da profundidade. Zero não gera imagem.
+    public var imageScale = 0
+    /// Armário encostado na segunda parede, com 60 cm de fundo, 1 m de largura a partir do canto e 1,5 m de altura.
+    public var cabinet = false
     private let ids = (0..<16).map { UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0))! }
     private static let floorY = -1.4
     public init() {}
@@ -69,19 +74,57 @@ public struct SyntheticRoom: FrameSource {
             for u in 0..<w {
                 let x = (Double(u) + 0.5 - Double(w) / 2) / focal, y = (Double(v) + 0.5 - Double(h) / 2) / focal
                 let ray = forward + right * x - up * y  // profundidade ao longo do eixo da câmera = parâmetro do raio
-                guard let depth = hit(origin, ray) else { continue }
+                guard let depth = hit(origin, ray).depth else { continue }
                 let gauss = (0..<12).reduce(-6.0) { sum, _ in sum + random.unit() }
                 values[v * w + u] = Float(depth + gauss * noise)
                 confidence[v * w + u] = depth < 5 ? 2 : 0
             }
         }
         func f(_ v: SIMD3<Double>, _ last: Float) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), last) }
+        let s = max(1, imageScale), focus = Float(focal * Double(s)), wide = w * s, high = h * s
         return Frame(timestamp: Double(index) / 5, pose: simd_float4x4(columns: (f(right, 0), f(up, 0), f(-forward, 0), f(origin, 1))),
-                     intrinsics: simd_float3x3(columns: (SIMD3(Float(focal), 0, 0), SIMD3(0, Float(focal), 0), SIMD3(Float(w) / 2, Float(h) / 2, 1))),
-                     imageSize: SIMD2(w, h), tracking: .normal, depth: .init(width: w, height: h, values: values, confidence: confidence))
+                     intrinsics: simd_float3x3(columns: (SIMD3(focus, 0, 0), SIMD3(0, focus, 0), SIMD3(Float(wide) / 2, Float(high) / 2, 1))),
+                     imageSize: SIMD2(wide, high), tracking: .normal, depth: .init(width: w, height: h, values: values, confidence: confidence),
+                     image: imageScale > 0 ? picture(origin, forward, right, up, wide, high, focal * Double(s)).map { .pixels($0) } : nil)
     }
 
-    private func hit(_ o: SIMD3<Double>, _ ray: SIMD3<Double>) -> Double? {
+    private func picture(_ o: SIMD3<Double>, _ forward: SIMD3<Double>, _ right: SIMD3<Double>, _ up: SIMD3<Double>,
+                         _ w: Int, _ h: Int, _ focal: Double) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard let buffer else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let base = CVPixelBufferGetBaseAddress(buffer)!, stride = CVPixelBufferGetBytesPerRow(buffer)
+        for v in 0..<h {
+            for u in 0..<w {
+                let ray = forward + right * ((Double(u) + 0.5 - Double(w) / 2) / focal) - up * ((Double(v) + 0.5 - Double(h) / 2) / focal)
+                let at = hit(o, ray), c = color(wall: at.wall, along: at.along, y: at.y)
+                let p = base + v * stride + 4 * u
+                p.storeBytes(of: c.z, toByteOffset: 0, as: UInt8.self)
+                p.storeBytes(of: c.y, toByteOffset: 1, as: UInt8.self)
+                p.storeBytes(of: c.x, toByteOffset: 2, as: UInt8.self)
+                p.storeBytes(of: 255, toByteOffset: 3, as: UInt8.self)
+            }
+        }
+        return buffer
+    }
+
+    /// Azulejo de 30 cm com um tom por parede, mais claro para o fim dela. `along` parte do início. Armário é -1.
+    func color(wall: Int?, along: Double, y: Double) -> SIMD3<UInt8> {
+        guard let wall else { return SIMD3(150, 150, 150) }
+        if wall < 0 { return SIMD3(200, 30, 30) }
+        if isOpening(wall, along, y) { return y < 1.1 || wall == 0 ? SIMD3(120, 80, 50) : SIMD3(170, 205, 235) }
+        let odd = (Int((along / 0.3).rounded(.down)) + Int((y / 0.3).rounded(.down))) % 2 != 0
+        return SIMD3(UInt8(min(255, 120 + along * 25)), odd ? 200 : 160, UInt8(90 + wall * 20))
+    }
+
+    private func isOpening(_ wall: Int, _ along: Double, _ y: Double) -> Bool {
+        (wall == 0 && abs(along - 1) < 0.4 && y < 2.1) || (wall == corners.count - 1 && abs(along - 1.7) < 0.6 && y > 1.1 && y < 2.1)
+    }
+
+    /// `depth` vazia no vão: o LiDAR não devolve nada ali.
+    private func hit(_ o: SIMD3<Double>, _ ray: SIMD3<Double>) -> (depth: Double?, wall: Int?, along: Double, y: Double) {
         var best = ray.y < 0 ? (Self.floorY - o.y) / ray.y : ray.y > 0 ? (Self.floorY + height - o.y) / ray.y : .infinity
         let p = SIMD2(o.x, -o.z), r = SIMD2(ray.x, -ray.z)
         var wall: Int?, along = 0.0
@@ -96,10 +139,17 @@ public struct SyntheticRoom: FrameSource {
                 (best, wall, along) = (t, i, s)
             }
         }
+        if cabinet {
+            // Caixa alinhada aos eixos, pela segunda parede: teste das três faixas.
+            let a = corners[1], low = SIMD3(a.x - 0.6, a.y, 0), high = SIMD3(a.x, a.y + 1, 1.5)
+            let from = SIMD3(p.x, p.y, o.y - Self.floorY), dir = SIMD3(r.x, r.y, ray.y)
+            let t0 = (low - from) / dir, t1 = (high - from) / dir
+            let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()
+            if near > 0, near < far, near < best { return (near, -1, 0, 0) }
+        }
         let y = o.y + ray.y * best - Self.floorY
-        if wall == 0, abs(along - 1) < 0.4, y < 2.1 { return nil }
-        if wall == corners.count - 1, abs(along - 1.7) < 0.6, y > 1.1, y < 2.1 { return nil }
-        return best.isFinite ? best : nil
+        if let wall, isOpening(wall, along, y) { return (nil, wall, along, y) }
+        return (best.isFinite ? best : nil, wall, along, y)
     }
 }
 

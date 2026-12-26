@@ -66,6 +66,9 @@ final class Library {
             try await session.process(name: name)
         }.value
         upsert(room, in: projectID)
+        // As fotos saem dos quadros brutos, então vêm antes de apagá-los. Sem elas o levantamento continua válido.
+        do { try await Task.detached(priority: .userInitiated) { try await session.writeWallPhotos(of: room) }.value }
+        catch { self.error = "As fotos das paredes não foram montadas: \(error.localizedDescription)" }
         // Só apaga o bruto depois de o cômodo estar salvo em disco.
         if session.manifest.policy.retention == .deleteAfterProcessing,
            project(projectID)?.floors[0].rooms.contains(where: { $0.id == room.id }) == true { try session.deleteRaw() }

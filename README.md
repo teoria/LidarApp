@@ -1,6 +1,6 @@
 # LidarApp
 
-Levantamento de interiores com LiDAR. Esta é a fase 1: um cômodo, do scan à planta cotada em PDF. O escopo está em [docs/spec-fase-1.md](docs/spec-fase-1.md), e o que já foi adiantado das fases seguintes em [docs/spec-fases-2-a-4.md](docs/spec-fases-2-a-4.md) e [docs/spec-fases-6-e-7.md](docs/spec-fases-6-e-7.md).
+Levantamento de interiores com LiDAR. Esta é a fase 1: um cômodo, do scan à planta cotada em PDF. O escopo está em [docs/spec-fase-1.md](docs/spec-fase-1.md), e o que já foi adiantado das fases seguintes em [docs/spec-fases-2-a-4.md](docs/spec-fases-2-a-4.md), [docs/spec-fase-5.md](docs/spec-fase-5.md) e [docs/spec-fases-6-e-7.md](docs/spec-fases-6-e-7.md).
 
 - `App/`: telas e captura (RoomPlan e ARKit).
 - `LidarKit/`: modelo, gravação, geometria e PDF. Não depende do ARKit e roda no Mac.

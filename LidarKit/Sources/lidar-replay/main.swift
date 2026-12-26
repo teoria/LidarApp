@@ -3,7 +3,7 @@ import LidarCore
 
 // Replay offline: processa sessões gravadas no Mac e escreve as métricas em JSON.
 let usage = """
-uso: lidar-replay <pasta.lidarsession> [--pdf planta.pdf] [--eletrica pontos.pdf] [--dxf planta.dxf] [--escala-sensor 1.0]
+uso: lidar-replay <pasta.lidarsession> [--pdf planta.pdf] [--eletrica pontos.pdf] [--dxf planta.dxf] [--elevacoes paredes.pdf] [--escala-sensor 1.0]
      lidar-replay --suite <pasta com sessões> --saida metricas.json [--base linha-de-base.json]
      lidar-replay --sintetico <pasta de destino>
 A suíte sai com código 1 quando alguma métrica reprova.
@@ -43,6 +43,8 @@ do {
         var room = SyntheticRoom()
         room.noise = 0.01
         room.surfaceError = 0.03
+        room.imageScale = 5
+        room.cabinet = CommandLine.arguments.contains("--armario")
         let recorder = try SessionRecorder(in: URL(filePath: target), manifest: .init(device: "sintético", systemVersion: "-", appVersion: "-"))
         try await recorder.write(room.scan)
         for try await frame in room.frames() { try await recorder.record(frame) }
@@ -74,6 +76,12 @@ do {
             guard let file = value(flag) else { continue }
             room.name = "Replay"
             try FloorPlanPDF.render(project: Project(name: "Replay"), room: room, sheet: sheet, preview: true).write(to: URL(filePath: file))
+        }
+        if let file = value("--elevacoes") {
+            let session = try RecordedSession(url: URL(filePath: CommandLine.arguments[1], directoryHint: .isDirectory)), start = ContinuousClock.now
+            try await session.writeWallPhotos(of: room)
+            FileHandle.standardError.write(Data("fotos das paredes em \((ContinuousClock.now - start) / .seconds(1)) s\n".utf8))
+            try FloorPlanPDF.renderElevations(project: Project(name: "Replay"), room: room, preview: true, photo: session.wallPhoto).write(to: URL(filePath: file))
         }
         if let file = value("--dxf") {
             room.reviewedAt = Date()  // só para conferir o arquivo no Mac

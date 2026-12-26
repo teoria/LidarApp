@@ -53,6 +53,7 @@ Um leitor recusa versão maior que a sua, com erro claro, em vez de abrir pela m
 | `surfaces.json` | paredes e aberturas do RoomPlan em formato próprio, para ler no Mac |
 | `roomplan.json` | `CapturedRoom` original |
 | `worldmap` | `ARWorldMap` do fim da sessão |
+| `walls/` | foto frontal de cada parede, montada depois do scan |
 | `marks.jsonl`, `marks/` | pontos elétricos marcados pelo usuário e a foto de cada um |
 | `events.jsonl` | início, avisos, quadros perdidos, fim |
 | `gabarito.json` | medida de trena por parede e pontos elétricos confirmados |

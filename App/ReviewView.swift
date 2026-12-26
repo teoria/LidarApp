@@ -60,6 +60,19 @@ struct ReviewView: View {
                 }
             }
 
+            if room.isClosed {
+                Section { NavigationLink("Elevações das paredes") { ElevationsView(projectID: projectID, room: room) } }
+            }
+
+            if let q = Quantities(room) {
+                Section {
+                    LabeledContent("Piso", value: "\(metres(q.floorArea)) m²")
+                    LabeledContent("Forro", value: "\(metres(q.ceilingArea)) m²")
+                    LabeledContent("Paredes, sem os vãos", value: "\(metres(q.netWallArea)) m²")
+                    LabeledContent("Rodapé", value: "\(metres(q.baseboard)) m")
+                } header: { Text("Quantitativos") } footer: { Text("O forro supõe teto plano.") }
+            }
+
             if room.walls.contains(where: { $0.coverage != nil }) {
                 Section {
                     ForEach(Array(room.walls.enumerated()), id: \.element.id) { i, wall in
@@ -139,10 +152,13 @@ struct PDFPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
-        view.displayMode = .singlePage
         return view
     }
-    func updateUIView(_ view: PDFView, context: Context) { view.document = PDFDocument(data: data) }
+    func updateUIView(_ view: PDFView, context: Context) {
+        let document = PDFDocument(data: data)
+        view.displayMode = document.map { $0.pageCount > 1 } == true ? .singlePageContinuous : .singlePage
+        view.document = document
+    }
 }
 
 private struct ShareSheet: UIViewControllerRepresentable {

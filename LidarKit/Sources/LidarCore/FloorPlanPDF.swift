@@ -23,10 +23,10 @@ public func metres(_ v: Double) -> String {
 public struct FloorPlanPDF {
     public enum Sheet: Sendable { case dimensions, electrical }
     static let scales = [20, 25, 50, 75, 100, 125, 200, 250, 500]
-    private static let mm = 72 / 25.4
-    private static let page = CGSize(width: 297 * mm, height: 210 * mm)
-    private static let deducedColor = CGColor(srgbRed: 0.72, green: 0.33, blue: 0, alpha: 1)
-    private static let black = CGColor(gray: 0, alpha: 1), gray = CGColor(gray: 0.45, alpha: 1)
+    static let mm = 72 / 25.4
+    static let page = CGSize(width: 297 * mm, height: 210 * mm)
+    static let deducedColor = CGColor(srgbRed: 0.72, green: 0.33, blue: 0, alpha: 1)
+    static let black = CGColor(gray: 0, alpha: 1), gray = CGColor(gray: 0.45, alpha: 1)
 
     /// `preview` marca a folha como prévia, dá letra às paredes e dispensa a revisão. Não serve para entrega.
     public static func render(project: Project, room: Room, sheet kind: Sheet = .dimensions, date: Date = Date(), preview: Bool = false) throws -> Data {
@@ -288,10 +288,7 @@ public struct FloorPlanPDF {
         row(project.name, 10, bold: true)
         if !project.address.isEmpty { row(project.address) }
         row("Cômodo: \(room.name)")
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "pt_BR")
-        format.dateFormat = "dd/MM/yyyy"
-        row("Data: \(format.string(from: date))")
+        row("Data: \(day(date))")
         row("Escala 1:\(scale) em A4. \(kind == .dimensions ? "Cotas" : "Alturas") em metros.")
         row("Norte não medido.", gap: 10)
 
@@ -329,7 +326,7 @@ public struct FloorPlanPDF {
         paragraph(notes, CGRect(x: x, y: r.minY + 3 * mm, width: width, height: y - r.minY - 3 * mm), c)
     }
 
-    private static func paragraph(_ notes: String, _ box: CGRect, _ c: CGContext) {
+    static func paragraph(_ notes: String, _ box: CGRect, _ c: CGContext) {
         let font = CTFontCreateWithName("Helvetica" as CFString, 7, nil)
         let string = NSAttributedString(string: notes, attributes: [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
@@ -339,6 +336,19 @@ public struct FloorPlanPDF {
     }
 
     // MARK: Auxiliares
+
+    static func day(_ date: Date) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "pt_BR")
+        format.dateFormat = "dd/MM/yyyy"
+        return format.string(from: date)
+    }
+
+    static func textWidth(_ s: String, _ size: CGFloat) -> CGFloat {
+        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
+        return CTLineGetTypographicBounds(line, nil, nil, nil)
+    }
 
     /// P1, P2 para portas, J1 para janelas, V1 para vãos.
     public static func tagged(_ openings: [Opening]) -> [(String, Opening)] {
@@ -350,7 +360,7 @@ public struct FloorPlanPDF {
         }
     }
 
-    private static func color(_ origin: Origin) -> CGColor { origin == .deduced ? deducedColor : black }
+    static func color(_ origin: Origin) -> CGColor { origin == .deduced ? deducedColor : black }
 
     /// Normal à esquerda de a→b: para dentro do cômodo.
     private static func normal(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
@@ -358,7 +368,7 @@ public struct FloorPlanPDF {
         return CGPoint(x: -(b.y - a.y) / l, y: (b.x - a.x) / l)
     }
 
-    private static func text(_ s: String, _ p: CGPoint, _ size: CGFloat, bold: Bool = false, color: CGColor = black,
+    static func text(_ s: String, _ p: CGPoint, _ size: CGFloat, bold: Bool = false, color: CGColor = black,
                              align: CGFloat = 0, width: CGFloat = .infinity, _ c: CGContext) {
         let font = CTFontCreateWithName((bold ? "Helvetica-Bold" : "Helvetica") as CFString, size, nil)
         let attributes = [NSAttributedString.Key(kCTFontAttributeName as String): font as Any,
