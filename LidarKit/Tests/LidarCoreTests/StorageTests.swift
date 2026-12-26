@@ -98,6 +98,7 @@ private func recorded(_ s: SyntheticRoom, in dir: URL) async throws -> RecordedS
     var room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
     let project = Project(name: "Apartamento 12")
     #expect(throws: FloorPlanError.self) { try FloorPlanPDF.render(project: project, room: room) }
+    #expect(PDFDocument(data: try FloorPlanPDF.render(project: project, room: room, preview: true))?.string?.contains("PRÉVIA") == true)
     room.reviewedAt = Date()
     let pdf = try #require(PDFDocument(data: FloorPlanPDF.render(project: project, room: room)))
     #expect(pdf.pageCount == 1)

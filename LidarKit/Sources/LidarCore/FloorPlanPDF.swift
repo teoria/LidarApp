@@ -27,8 +27,9 @@ public struct FloorPlanPDF {
     private static let deducedColor = CGColor(srgbRed: 0.72, green: 0.33, blue: 0, alpha: 1)
     private static let black = CGColor(gray: 0, alpha: 1), gray = CGColor(gray: 0.45, alpha: 1)
 
-    public static func render(project: Project, room: Room, date: Date = Date()) throws -> Data {
-        guard room.reviewedAt != nil else { throw FloorPlanError.notReviewed }
+    /// `preview` marca a folha como prévia, dá letra às paredes e dispensa a revisão. Não serve para entrega.
+    public static func render(project: Project, room: Room, date: Date = Date(), preview: Bool = false) throws -> Data {
+        guard preview || room.reviewedAt != nil else { throw FloorPlanError.notReviewed }
         guard let longest = room.walls.max(by: { $0.length.value < $1.length.value }), longest.length.value > 0 else {
             throw FloorPlanError.nothingToDraw
         }
@@ -69,6 +70,13 @@ public struct FloorPlanPDF {
         let tags = tagged(room.openings)
         for (tag, o) in tags { if let w = room.walls.first(where: { $0.id == o.wallID }) { label(tag, o, w, at, c) } }
 
+        if preview {
+            for (i, w) in room.walls.enumerated() {
+                let p = at(w.start + w.direction * w.length.value * 0.2), n = normal(at(w.start), at(w.end))
+                text(wallTag(i), p.offset(n.x * 9, n.y * 9 - 3), 9, bold: true, color: gray, align: 0.5, c)
+            }
+            text("PRÉVIA, NÃO REVISADA", CGPoint(x: sheet.minX + 4 * mm, y: sheet.minY + 4 * mm), 10, bold: true, color: deducedColor, c)
+        }
         if let area = room.area {
             let p = at(interiorPoint(room.outline.map(\.start)))
             text(room.name, p.offset(0, 5), 11, bold: true, align: 0.5, width: 60 * mm, c)
@@ -207,6 +215,11 @@ public struct FloorPlanPDF {
     }
 
     // MARK: Auxiliares
+
+    /// A, B, ..., Z, A1, B1: a letra da parede na prévia e na lista de revisão.
+    public static func wallTag(_ i: Int) -> String {
+        String(UnicodeScalar(UInt8(65 + i % 26))) + (i < 26 ? "" : "\(i / 26)")
+    }
 
     /// P1, P2 para portas, J1 para janelas, V1 para vãos.
     public static func tagged(_ openings: [Opening]) -> [(String, Opening)] {
