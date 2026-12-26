@@ -3,7 +3,7 @@ import LidarCore
 
 // Replay offline: processa sessões gravadas no Mac e escreve as métricas em JSON.
 let usage = """
-uso: lidar-replay <pasta.lidarsession> [--pdf planta.pdf] [--eletrica pontos.pdf] [--escala-sensor 1.0]
+uso: lidar-replay <pasta.lidarsession> [--pdf planta.pdf] [--eletrica pontos.pdf] [--dxf planta.dxf] [--escala-sensor 1.0]
      lidar-replay --suite <pasta com sessões> --saida metricas.json [--base linha-de-base.json]
      lidar-replay --sintetico <pasta de destino>
 A suíte sai com código 1 quando alguma métrica reprova.
@@ -74,6 +74,11 @@ do {
             guard let file = value(flag) else { continue }
             room.name = "Replay"
             try FloorPlanPDF.render(project: Project(name: "Replay"), room: room, sheet: sheet, preview: true).write(to: URL(filePath: file))
+        }
+        if let file = value("--dxf") {
+            room.reviewedAt = Date()  // só para conferir o arquivo no Mac
+            for i in room.electricalPoints.indices { room.electricalPoints[i].status = .confirmed }
+            try DXF.render(project: Project(name: "Replay"), room: room).write(to: URL(filePath: file))
         }
     }
 } catch {

@@ -24,3 +24,18 @@ private func room() async throws -> Room {
     r.isClosed = false
     #expect(Quantities(r) == nil)
 }
+
+@Test func dxfKeepsMeasuresAndSurvivesHostileNames() async throws {
+    var r = try await room()
+    #expect(throws: FloorPlanError.self) { try DXF.render(project: Project(name: "x"), room: r) }
+    r.reviewedAt = Date()
+    r.name = "Sala\r\n0\r\nEOF"
+    let text = try #require(String(data: DXF.render(project: Project(name: "Casa São João"), room: r), encoding: .windowsCP1252))
+    let lines = text.components(separatedBy: "\r\n").dropLast()
+    #expect(lines.count % 2 == 0)
+    // Grupos: código inteiro nas linhas pares, valor nas ímpares.
+    let groups = stride(from: 0, to: lines.count, by: 2).map { (Int(lines[$0].trimmingCharacters(in: .whitespaces)), lines[$0 + 1]) }
+    #expect(groups.allSatisfy { $0.0 != nil })
+    #expect(groups.filter { $0.0 == 0 && $0.1 == "EOF" }.count == 1)
+    #expect(text.contains("Casa São João"))
+}
