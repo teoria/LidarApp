@@ -32,8 +32,8 @@ private struct ScanContent: View {
 
     var body: some View {
         switch controller.phase {
-        case .starting: ProgressView("Preparando a câmera…").tint(.white).foregroundStyle(.white)
-        case .scanning: scanning
+        // A vista de captura precisa estar na tela antes de a sessão começar.
+        case .starting, .scanning: scanning
         case .finishing: ProgressView("Medindo as paredes…").tint(.white).foregroundStyle(.white)
         case .cameraDenied:
             message("O app precisa da câmera para escanear.", "camera.fill") {
@@ -80,6 +80,7 @@ private struct ScanContent: View {
                         .accessibilityLabel("Gravando, \(controller.frameCount) quadros")
                     Spacer()
                     Button("Finalizar") { Task { await controller.finish() } }.buttonStyle(.borderedProminent)
+                        .disabled(controller.phase != .scanning)
                 }
                 .controlSize(.large).padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
             }
