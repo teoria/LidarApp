@@ -7,6 +7,8 @@ struct ScanView: View {
     let projectID: UUID
     let roomName: String
     var continuing: Room?
+    var near: Room?
+    var floor: Floor.ID?
     @Environment(Library.self) private var library
     @State private var controller: ScanController?
 
@@ -17,7 +19,7 @@ struct ScanView: View {
         }
         .task {
             guard controller == nil else { return }
-            let c = ScanController(library: library, projectID: projectID, roomName: roomName, continuing: continuing)
+            let c = ScanController(library: library, projectID: projectID, roomName: roomName, continuing: continuing, near: near, floor: floor)
             controller = c
             await c.start()
         }
@@ -36,7 +38,7 @@ private struct ScanContent: View {
         switch controller.phase {
         // A vista de captura precisa estar na tela antes de a sessão começar.
         case .starting, .scanning: scanning
-        case .locating: locating
+        case .locating, .walking: locating
         case .finishing: ProgressView("Medindo as paredes…").tint(.white).foregroundStyle(.white)
         case .cameraDenied:
             message("O app precisa da câmera para escanear.", "camera.fill") {
@@ -46,7 +48,7 @@ private struct ScanContent: View {
         case .done where controller.continuing != nil:
             Color.clear.onAppear { dismiss() }  // volta para a revisão que abriu este scan
         case .done(let id):
-            if let room = library.project(projectID)?.floors[0].rooms.first(where: { $0.id == id }) {
+            if let room = library.project(projectID)?.room(id) {
                 NavigationStack {
                     ReviewView(projectID: projectID, room: room)
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
@@ -59,11 +61,17 @@ private struct ScanContent: View {
         ZStack {
             CameraPreview(session: controller.arSession).ignoresSafeArea()
             VStack {
-                Text(controller.hint ?? "Procurando o cômodo…").font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
+                Text(controller.hint ?? (controller.phase == .walking ? "Lugar reconhecido. Vá até o outro cômodo sem cobrir a câmera, também pela escada, e toque em Começar aqui." : "Procurando o cômodo…")).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
                     .accessibilityAddTraits(.updatesFrequently)
                 Spacer()
-                Button("Sair") { controller.abandon(); dismiss() }.buttonStyle(.bordered).controlSize(.large)
-                    .padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
+                HStack {
+                    Button("Sair") { controller.abandon(); dismiss() }.buttonStyle(.bordered)
+                    if controller.phase == .walking {
+                        Spacer()
+                        Button("Começar aqui") { controller.begin() }.buttonStyle(.borderedProminent).disabled(!controller.canBegin)
+                    }
+                }
+                    .controlSize(.large).padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
             }
             .padding()
         }
@@ -74,6 +82,7 @@ private struct ScanContent: View {
         VStack(spacing: 0) {
             ZStack {
                 CaptureView(view: controller.view).ignoresSafeArea(edges: .top)
+                if controller.showsSeen { SeenOverlay(controller: controller).ignoresSafeArea(edges: .top) }
                 // A mira fica no centro da imagem da câmera, que é de onde a marcação mede.
                 Image(systemName: "plus").font(.title2).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .top)
@@ -94,6 +103,8 @@ private struct ScanContent: View {
                     Label("\(controller.frameCount)", systemImage: "record.circle").foregroundStyle(.red)
                         .accessibilityLabel("Gravando, \(controller.frameCount) quadros")
                     Spacer()
+                    Toggle("Visto", systemImage: "paintbrush", isOn: Binding(get: { controller.showsSeen }, set: { controller.showsSeen = $0 }))
+                        .toggleStyle(.button).accessibilityHint("Pinta de verde o que o LiDAR já viu")
                     Menu {
                         ForEach(ElectricalPoint.Kind.allCases, id: \.self) { kind in
                             Button(kind.name) { Task { await controller.mark(kind) } }
@@ -159,6 +170,33 @@ private struct Minimap: View {
         .background(.thinMaterial, in: .rect(cornerRadius: 12))
         .accessibilityElement()
         .accessibilityLabel(walls.isEmpty ? "Minimapa vazio" : "\(walls.count) paredes, " + (openEnds.isEmpty ? "cômodo fechado" : "\(openEnds.count) pontas abertas"))
+    }
+}
+
+/// Pinta de verde o que a profundidade já viu. O que continua sem ponto falta escanear.
+private struct SeenOverlay: View {
+    let controller: ScanController
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 15)) { time in
+            Canvas { context, size in
+                _ = time.date
+                guard let camera = controller.arSession.currentFrame?.camera else { return }
+                let orientation = controller.view.window?.windowScene?.interfaceOrientation ?? .portrait
+                let eye = camera.transform.columns.3, forward = -camera.transform.columns.2
+                var dots = Path()
+                for p in controller.seen.points {
+                    let v = p - SIMD3(eye.x, eye.y, eye.z), depth = simd_dot(v, SIMD3(forward.x, forward.y, forward.z))
+                    guard depth > 0.3, depth < 5 else { continue }
+                    let q = camera.projectPoint(p, orientation: orientation, viewportSize: size)
+                    guard q.x > 0, q.y > 0, q.x < size.width, q.y < size.height else { continue }
+                    let r = CGFloat(min(9, 14 / depth))
+                    dots.addEllipse(in: CGRect(x: q.x - r, y: q.y - r, width: 2 * r, height: 2 * r))
+                }
+                context.fill(dots, with: .color(.green.opacity(0.45)))
+            }
+        }
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

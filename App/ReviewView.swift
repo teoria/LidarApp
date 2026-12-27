@@ -100,6 +100,7 @@ struct ReviewView: View {
                     LabeledContent(plaster ? "Forro de gesso" : "Forro", value: "\(metres(q.ceilingArea)) m²")
                     LabeledContent("Paredes, sem os vãos", value: "\(metres(q.netWallArea)) m²")
                     LabeledContent("Rodapé", value: "\(metres(q.baseboard)) m")
+                    if room.mouldingHeight != nil, let p = room.perimeter { LabeledContent("Moldura do teto", value: "\(metres(p)) m") }
                 } header: { Text("Quantitativos") } footer: { Text("O forro supõe teto plano.") }
             }
 
@@ -111,6 +112,17 @@ struct ReviewView: View {
                     LabeledContent("Teto", value: percent(room.ceilingCoverage))
                     LabeledContent("Piso", value: percent(room.floorCoverage))
                 } header: { Text("Quanto foi visto") } footer: { Text("Áreas atrás e embaixo de móveis contam como não vistas.") }
+            }
+
+            Section("Observações") {
+                TextField("Infiltração, trinca, o que combinar com o cliente", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
+                    .lineLimit(2...8)
+            }
+
+            if saved != nil {
+                Section {
+                    NavigationLink { DocumentsView(projectID: projectID, roomID: room.id) } label: { Label("Documentos deste cômodo", systemImage: "doc.on.doc") }
+                } footer: { Text("Elétrica, forro, corte, elevações, DXF e planilha.") }
             }
 
             Section("Portas e janelas") {
@@ -145,7 +157,10 @@ struct ReviewView: View {
         }
         .onDisappear {
             // Depois de uma continuação, o que está no projeto é mais novo que esta tela.
-            if saved?.sessionID == room.sessionID { library.upsert(room, in: projectID) }
+            if let saved, saved.sessionID == room.sessionID {
+                room.placement = saved.placement  // muda na planta do andar, e não aqui
+                library.upsert(room, in: projectID)
+            }
         }
         .fullScreenCover(isPresented: $continuing, onDismiss: { if let saved { room = saved } }) {
             ScanView(projectID: projectID, roomName: room.name, continuing: room)
@@ -155,7 +170,7 @@ struct ReviewView: View {
     }
 
     private var plaster: Bool { room.hasPlasterCeiling == true }
-    private var saved: Room? { library.project(projectID)?.floors[0].rooms.first { $0.id == room.id } }
+    private var saved: Room? { library.project(projectID)?.room(room.id) }
     private var canContinue: Bool {
         guard RoomCaptureSession.isSupported, let id = room.sessionID else { return false }
         return (try? RecordedSession(url: library.store.sessionURL(projectID, id)))?.canContinue == true
@@ -222,7 +237,7 @@ struct PDFPreview: UIViewRepresentable {
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
     func makeUIViewController(context: Context) -> UIActivityViewController {
         UIActivityViewController(activityItems: [url], applicationActivities: nil)

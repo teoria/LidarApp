@@ -7,7 +7,7 @@ import SwiftUI
 /// Conduz um scan: RoomPlan na tela, gravação em disco e, no fim, o processamento.
 @MainActor @Observable
 final class ScanController: NSObject {
-    enum Phase: Equatable { case starting, locating, scanning, finishing, done(Room.ID), failed(String), cameraDenied }
+    enum Phase: Equatable { case starting, locating, walking, scanning, finishing, done(Room.ID), failed(String), cameraDenied }
 
     private(set) var phase = Phase.starting
     private(set) var hint: String?
@@ -25,6 +25,12 @@ final class ScanController: NSObject {
     @ObservationIgnored private let roomName: String
     /// Cômodo já feito que este scan completa.
     @ObservationIgnored let continuing: Room?
+    /// Cômodo de onde se parte para escanear outro nas mesmas coordenadas.
+    @ObservationIgnored private let near: Room?
+    @ObservationIgnored private let floor: Floor.ID?
+    /// O que a profundidade já viu, para pintar sobre a câmera.
+    @ObservationIgnored private(set) var seen = SeenCells()
+    var showsSeen = false
     @ObservationIgnored private var known = SurfaceScan(surfaces: [])
     /// Posição da câmera logo antes de o RoomPlan assumir a sessão.
     @ObservationIgnored private var located: SIMD3<Float>?
@@ -37,11 +43,13 @@ final class ScanController: NSObject {
     @ObservationIgnored private var meshSizes: [UUID: Int] = [:]
     @ObservationIgnored private var recordingError: Error?
 
-    init(library: Library, projectID: UUID, roomName: String, continuing: Room? = nil) {
+    init(library: Library, projectID: UUID, roomName: String, continuing: Room? = nil, near: Room? = nil, floor: Floor.ID? = nil) {
         self.library = library
         self.projectID = projectID
         self.roomName = roomName
         self.continuing = continuing
+        self.near = near
+        self.floor = floor
     }
 
     func start() async {
@@ -53,8 +61,23 @@ final class ScanController: NSObject {
                 device: Self.model, systemVersion: UIDevice.current.systemVersion,
                 appVersion: info?["CFBundleShortVersionString"] as? String ?? "?", policy: policy)
             manifest.continues = continuing?.id
+            manifest.near = near?.id
+            manifest.floor = floor
             if let continuing {
                 guard try await locate(in: continuing) else { return }
+            } else if let near {
+                guard try await locate(in: near) else { return }
+                known = SurfaceScan(surfaces: [])
+                sketch = ([], [])
+                // O caminho até o outro cômodo é só rastreado; o RoomPlan começa quando o usuário chega lá.
+                phase = .walking
+                while phase == .walking {
+                    try await Task.sleep(for: .seconds(0.2))
+                    updateTracking()
+                    if let camera = arSession.currentFrame?.camera, case .normal = camera.trackingState { canBegin = true } else { canBegin = false }
+                }
+                guard phase == .starting else { return }
+                hint = nil
             }
             let recorder = try SessionRecorder(in: library.store.sessionsURL(projectID), manifest: manifest)
             self.recorder = recorder
@@ -99,6 +122,14 @@ final class ScanController: NSObject {
         return false
     }
 
+    private(set) var canBegin = false
+    /// Chegou ao cômodo novo.
+    func begin() {
+        guard phase == .walking, canBegin, let p = arSession.currentFrame?.camera.transform.columns.3 else { return }
+        located = SIMD3(p.x, p.y, p.z)
+        phase = .starting
+    }
+
     func finish() async {
         guard phase == .scanning, let recorder else { return }
         phase = .finishing
@@ -113,7 +144,7 @@ final class ScanController: NSObject {
 
     /// Sai sem processar. A gravação fica em disco e aparece como recuperável.
     func abandon() {
-        if phase == .locating {
+        if phase == .locating || phase == .walking {
             phase = .finishing
             arSession.pause()
             UIApplication.shared.isIdleTimerDisabled = false
@@ -169,7 +200,7 @@ final class ScanController: NSObject {
                 view.captureSession.stop()
                 UIApplication.shared.isIdleTimerDisabled = false
                 try? await recorder.close()
-                phase = .failed("O aparelho perdeu a posição em relação ao primeiro scan. Tente continuar de novo. O cômodo não foi alterado.")
+                phase = .failed("O aparelho perdeu a posição em relação ao primeiro scan. Tente de novo. O que já estava pronto não foi alterado.")
                 return
             }
         }
@@ -193,6 +224,7 @@ final class ScanController: NSObject {
                 self.depthMissing = seconds >= 5 && source.counters.withDepth == 0
                 self.updateTracking()
                 if seconds % 15 == 0 { await self.saveMesh(all: false) }
+                if let frame = self.arSession.currentFrame.map(Frame.init) { self.seen.add(frame) }
             }
         }
     }
