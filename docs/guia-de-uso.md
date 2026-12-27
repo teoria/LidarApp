@@ -34,6 +34,7 @@ O app mede cômodos com o LiDAR do iPhone Pro (12 Pro ou mais novo) ou do iPad P
 ### Antes
 
 - Acenda todas as luzes e abra as cortinas.
+- Deixe as portas abertas. Fechada, a porta fica rente à parede, o LiDAR não vê a borda e a medida sai com asterisco.
 - Afaste o que cobre as paredes, quando der. Feche as portas que ficam encostadas na parede.
 - Confira se a bateria está acima de 20% e se há espaço livre. O app avisa quando falta um dos dois.
 - Limpe a lente e ative o Não Perturbe, para uma ligação não interromper o scan.
@@ -189,7 +190,7 @@ Quando o app avisar, meça a distância entre as duas paredes nas duas pontas. S
 Quando o LiDAR vê bem as bordas de uma porta ou janela, a medida sai como medida. Quando não vê, ela é deduzida e leva asterisco. Na revisão:
 
 - troque o tipo: **Porta**, **Janela** ou **Vão**;
-- digite a largura, a altura e o peitoril medidos com a trena;
+- digite a largura, a altura e o peitoril medidos com a trena. Na porta, meça o vão livre, por dentro do batente. Na janela, conte o caixilho;
 - arraste a linha para a esquerda para apagar a que não existe. Ela não volta ao medir de novo;
 - informe para que lado a porta abre. O LiDAR não vê isso;
 - se faltou uma, use Continuar gravação e mire nela de frente.

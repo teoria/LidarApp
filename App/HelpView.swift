@@ -345,7 +345,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         ]
         case .escanear: [
             HelpSection(title: "Antes", items: [
-                HelpItem(title: "Prepare o lugar", icon: "lightbulb", text: "Acenda todas as luzes, abra as cortinas e afaste o que cobre as paredes."),
+                HelpItem(title: "Prepare o lugar", icon: "lightbulb", text: "Acenda todas as luzes, abra as cortinas e afaste o que cobre as paredes. Deixe as portas abertas: fechada, a porta fica rente à parede e o LiDAR não vê a borda."),
                 HelpItem(title: "Prepare o iPhone", icon: "battery.75percent", text: "Bateria acima de 20%, lente limpa e espaço livre. O app avisa quando falta bateria ou espaço."),
             ]),
             HelpSection(title: "O caminho", figure: .walk, items: [
