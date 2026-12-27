@@ -7,6 +7,7 @@ import { pagina } from './pagina.js'
 import { Erro, ir, json, tela } from './resposta.js'
 import { rotas as contas } from './contas.js'
 import { rotas as projetos } from './projetos.js'
+import { rotas as exportacao } from './exportar.js'
 import { rotas as privacidade } from './privacidade.js'
 
 const estilo = readFileSync(new URL('./estilo.css', import.meta.url))
@@ -38,7 +39,7 @@ function compilar(rotas) {
 export function criarApp({ banco, urlPublica, atrasDeProxy = false, cadastroAberto = true, contato = '', local = '', retencaoDias = 730,
   agora = Date.now, registrar = linha => console.log(linha) }) {
   const origem = new URL(urlPublica).origin, seguro = origem.startsWith('https:')
-  const rotas = compilar([...basicas, ...contas, ...projetos, ...privacidade])
+  const rotas = compilar([...basicas, ...contas, ...projetos, ...exportacao, ...privacidade])
   const limites = {
     geral: new Limitador(300, MINUTO), senhaPorIp: new Limitador(30, 15 * MINUTO), senhaPorPar: new Limitador(10, 15 * MINUTO), senhaPorConta: new Limitador(100, 15 * MINUTO),
     cadastro: new Limitador(10, 60 * MINUTO), envio: new Limitador(60, MINUTO), arquivo: new Limitador(30, MINUTO),
