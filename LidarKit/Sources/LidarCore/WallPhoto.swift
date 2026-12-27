@@ -28,7 +28,9 @@ extension RecordedSession {
 
     /// Grava a foto de cada parede em `walls/`. Não é dado bruto: fica depois de `deleteRaw`.
     public func writeWallPhotos(of room: Room) async throws {
-        let photos = try await WallPhotographer().photograph(room, frames: self).filter { $0.seen > 0 }
+        var photographer = WallPhotographer()
+        photographer.drift = drift()
+        let photos = try await photographer.photograph(room, frames: self).filter { $0.seen > 0 }
         guard !photos.isEmpty else { return }
         try FileManager.default.createDirectory(at: url.appending(path: "walls"), withIntermediateDirectories: true)
         for photo in photos {
@@ -63,6 +65,7 @@ public struct WallPhotographer: Sendable {
     public var maxDistance = 5.0
     public var minCosine = 0.35
     public var parameters: ProcessingParameters
+    var drift: DriftCorrection?
     public init(parameters: ProcessingParameters = .init()) { self.parameters = parameters }
 
     /// Só paredes do contorno: nas soltas não se sabe qual lado é o de dentro.
@@ -75,6 +78,7 @@ public struct WallPhotographer: Sendable {
         var last: Frame?
         for try await frame in source.frames() {
             try Task.checkCancellation()
+            let frame = drift?.apply(to: frame) ?? frame
             defer { last = frame }
             guard frame.tracking == .normal, let image = frame.image else { continue }
             let sharpness = Self.sharpness(frame, after: last)

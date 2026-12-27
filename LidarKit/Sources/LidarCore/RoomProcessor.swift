@@ -8,6 +8,11 @@ public struct RoomProcessor: Sendable {
 
     public func process(_ scan: SurfaceScan, frames source: some FrameSource, name: String,
                         sessionID: UUID? = nil) async throws -> Room {
+        try await measure(scan, frames: source, name: name, sessionID: sessionID).0
+    }
+
+    /// O cômodo e a correção de posição usada nele, para levar junto o que foi marcado ou fotografado.
+    func measure(_ scan: SurfaceScan, frames source: some FrameSource, name: String, sessionID: UUID? = nil) async throws -> (Room, DriftCorrection?) {
         let surfaces = scan.surfaces.filter { $0.width > 0.05 && $0.height > 0.05 }
         let walls = surfaces.filter { $0.kind == .wall }
         guard !walls.isEmpty else { throw StoreError.missingSurfaces }
@@ -59,7 +64,7 @@ public struct RoomProcessor: Sendable {
         squaring.flush(&lines, gap: parameters.cornerGap, skipping: Set(twin.keys))
         var jogs: [Int: (Int, Int)] = [:]
         var partner = joinCorners(&lines, jogs: &jogs, skipping: Set(twin.keys))
-        let closing = closeGaps(&lines, &partner).merging(jogs) { a, _ in a }
+        let closing = closeGaps(&lines, &partner, jogs: Set(jogs.keys)).merging(jogs) { a, _ in a }
         let loop = largestLoop(lines, partner)
         attachLooseEnds(&lines, partner, skipping: Set(twin.keys).union((loop ?? []).map(\.wall)))
         var warnings: [String] = []
@@ -104,7 +109,7 @@ public struct RoomProcessor: Sendable {
         // Na ordem em que o RoomPlan entregou: a numeração não muda quando a parede muda.
         let order = Dictionary(surfaces.enumerated().map { ($0.element.id, $0.offset) }) { a, _ in a }
         roomOpenings = roomOpenings.enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
-        if unknownPassages > 0 { warnings.append("\(unknownPassages) vão(s) que só o LiDAR viu. Confira se é porta, janela ou passagem.") }
+        if unknownPassages > 0 { warnings.append(Opening.passageWarning(unknownPassages)) }
 
         if loop == nil { warnings.append("O cômodo não fechou. Falta escanear parte das paredes.") }
         let loose = result.count - inLoop.count
@@ -145,7 +150,7 @@ public struct RoomProcessor: Sendable {
             }
         }
         room.warnings = warnings
-        return room
+        return (room, drift)
     }
 
     /// Primeira leitura, com menos pontos: onde cada parede apareceu a cada dois segundos, e a deriva que explica as diferenças.
@@ -238,7 +243,7 @@ public struct RoomProcessor: Sendable {
             return Opening(id: id, wallID: host.id, kind: kind, center: (from + to) / 2, width: Measure(to - from, sides ? .measured : .deduced),
                            height: Measure(top - sill, levels ? .measured : .deduced), sill: Measure(sill, levels && kind == .window ? .measured : .deduced))
         }
-        var spans: [(ClosedRange<Double>)] = []
+        var spans: [(along: ClosedRange<Double>, up: ClosedRange<Double>)] = []
         var out: [Opening] = []
         for o in surfaces {
             let kind: Opening.Kind = switch o.kind { case .door: .door; case .window: .window; default: .opening }
@@ -257,16 +262,19 @@ public struct RoomProcessor: Sendable {
                 levels = upper != nil && lower != nil
                 (bottom, top) = (lower ?? bottom, upper ?? top)
             }
-            // O mesmo vão entregue duas vezes: fica o primeiro.
-            if spans.contains(where: { min($0.upperBound, b) - max($0.lowerBound, a) > 0.5 * min(b - a, $0.upperBound - $0.lowerBound) }) { continue }
-            guard b > a, top > bottom, let opening = placed(o.id, kind, a, b, bottom, top, sides, levels) else { continue }
-            spans.append(a...b)
+            guard b > a, top > bottom else { continue }
+            // O mesmo vão entregue duas vezes: fica o primeiro. A janela em cima da porta é outra.
+            func same(_ x: ClosedRange<Double>, _ y: ClosedRange<Double>) -> Bool {
+                min(x.upperBound, y.upperBound) - max(x.lowerBound, y.lowerBound) > 0.5 * min(x.upperBound - x.lowerBound, y.upperBound - y.lowerBound)
+            }
+            if spans.contains(where: { same($0.along, a...b) && same($0.up, bottom...top) }) { continue }
+            guard let opening = placed(o.id, kind, a, b, bottom, top, sides, levels) else { continue }
+            spans.append((a...b, bottom...top))
             out.append(opening)
         }
         var extra = 0
-        for (a, b) in face?.passages(height: height) ?? [] where !spans.contains(where: { $0.overlaps(a - 0.1...b + 0.1) }) {
-            let tag = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, UInt8(truncatingIfNeeded: extra + 1)))
-            guard let opening = placed(mixed(wall.id, tag), .opening, a, b, 0, min(2.1, height), false, false) else { continue }
+        for (a, b) in face?.passages(height: height) ?? [] where !spans.contains(where: { $0.along.overlaps(a - 0.1...b + 0.1) }) {
+            guard let opening = placed(Opening.passageID(host.id, extra + 1), .opening, a, b, 0, min(2.1, height), false, false) else { continue }
             out.append(opening)
             extra += 1
         }
@@ -294,12 +302,13 @@ public struct RoomProcessor: Sendable {
 
     /// Uma sequência de paredes que só não fecha por uma abertura curta, como a ponta de um corredor, ganha a parede que falta.
     /// Devolve, por reta criada, as duas paredes que ela liga.
-    private func closeGaps(_ lines: inout [WallLine], _ partner: inout [Int?]) -> [Int: (Int, Int)] {
+    private func closeGaps(_ lines: inout [WallLine], _ partner: inout [Int?], jogs: Set<Int>) -> [Int: (Int, Int)] {
         var made: [Int: (Int, Int)] = [:]
         func point(_ e: Int) -> SIMD2<Double> { e % 2 == 0 ? lines[e / 2].start : lines[e / 2].end }
         for a in partner.indices where partner[a] == nil {
+            // O ressalto entre dois trechos não conta: ele e as duas pontas são uma parede só.
             var b = a ^ 1, count = 1
-            while let next = partner[b] { b = next ^ 1; count += 1 }
+            while let next = partner[b] { b = next ^ 1; count += jogs.contains(next / 2) ? 0 : 1 }
             guard count >= 3, b > a else { continue }
             var p = point(a), q = point(b)
             let da = simd_normalize(p - point(a ^ 1)), db = simd_normalize(q - point(b ^ 1)), along = simd_dot(q - p, da)

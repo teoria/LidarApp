@@ -63,6 +63,7 @@ const comodo = obj({
   placement: op(obj({ yaw: num(-1000, 1000), translation: vetor(3, num(-10000, 10000)) })),
   notes: op(texto(10000)),
   beams: op(lista(200, obj({ id: uuid, start: ponto, end: ponto, width: medida(0.01, 20), drop: medida(0, 20), status: situacao }))),
+  dismissedOpenings: op(lista(1000, ponto)),
 })
 const projeto = obj({
   formatVersion: int(1, 1), id: uuid, name: nota, address: texto(500), createdAt: data,

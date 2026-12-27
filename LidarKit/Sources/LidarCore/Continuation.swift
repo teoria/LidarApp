@@ -151,20 +151,14 @@ extension Room {
         for i in room.walls.indices { room.walls[i].tapeLength = old.walls.first { $0.id == walls[i].id }?.tapeLength }
         for i in room.walls.indices { room.walls[i].gap?.answer = old.walls.first { $0.id == walls[i].id }?.gap?.answer }
         for i in room.walls.indices { room.walls[i].thickness = old.walls.first { $0.id == walls[i].id }?.thickness }
-        // A resposta do usuário vale para a viga que continua no mesmo lugar.
-        for i in (room.beams ?? []).indices {
-            let b = room.beams![i], middle = (b.start + b.end) / 2
-            guard let before = old.beams?.first(where: { $0.status != .pending && simd_distance(($0.start + $0.end) / 2, middle) < 0.5 && abs(simd_dot(simd_normalize($0.end - $0.start), simd_normalize(b.end - b.start))) > 0.9 }) else { continue }
-            room.beams![i].status = before.status
-            if before.width.origin == .manual { room.beams![i].width = before.width }
-            if before.drop.origin == .manual { room.beams![i].drop = before.drop }
-        }
+        room.beams = keptBeams(old.beams ?? [])
+        room.keepPassages(of: old)
         for i in room.openings.indices {
-            guard let before = old.openings.first(where: { $0.id == openings[i].id }) else { continue }
+            guard let before = old.openings.first(where: { $0.id == room.openings[i].id }) else { continue }
             room.openings[i].kind = before.kind
             room.openings[i].swing = before.swing
             // A dobradiça é contada do início da parede, que pode ter trocado de lado.
-            if let a = old.walls.first(where: { $0.id == before.wallID }), let b = walls.first(where: { $0.id == openings[i].wallID }), simd_dot(a.direction, b.direction) < 0 {
+            if let a = old.walls.first(where: { $0.id == before.wallID }), let b = walls.first(where: { $0.id == room.openings[i].wallID }), simd_dot(a.direction, b.direction) < 0 {
                 room.openings[i].swing?.hingeAtStart.toggle()
             }
             for part in [\Opening.width, \.height, \.sill] where before[keyPath: part].origin == .manual { room.openings[i][keyPath: part] = before[keyPath: part] }
@@ -188,6 +182,71 @@ extension Room {
         room.electricalPoints = kept + added
         return room
     }
+}
+
+extension Room {
+    /// A resposta do usuário vale para a viga mais próxima, uma para uma. A que ele confirmou ou digitou fica, mesmo que o sensor não a veja desta vez.
+    private func keptBeams(_ old: [Beam]) -> [Beam]? {
+        var new = beams ?? []
+        func middle(_ b: Beam) -> SIMD2<Double> { (b.start + b.end) / 2 }
+        let answered = old.filter { $0.status != .pending }
+        let pairs = new.indices.flatMap { i in answered.indices.map { (i, $0, simd_distance(middle(new[i]), middle(answered[$0]))) } }
+            .filter { $0.2 < 0.5 && abs(simd_dot(new[$0.0].direction, answered[$0.1].direction)) > 0.9 }.sorted { $0.2 < $1.2 }
+        var done = Set<Int>(), used = Set<Int>()
+        for (i, k, _) in pairs where !done.contains(i) && !used.contains(k) {
+            done.insert(i)
+            used.insert(k)
+            new[i].status = answered[k].status
+            if answered[k].width.origin == .manual { new[i].width = answered[k].width }
+            if answered[k].drop.origin == .manual { new[i].drop = answered[k].drop }
+        }
+        new += answered.indices.filter { !used.contains($0) && answered[$0].status == .confirmed }.map { answered[$0] }
+        return new.isEmpty ? nil : new
+    }
+
+    /// O número da passagem que só o LiDAR viu muda de uma medição para outra: quem as liga é a posição.
+    /// A que o usuário apagou não volta, e a que ele editou não some.
+    fileprivate mutating func keepPassages(of old: Room) {
+        dismissedOpenings = old.dismissedOpenings
+        var rest = old.openings.filter(\.isPassage), used = Set(rest.map(\.id)), out: [Opening] = []
+        for var o in openings where o.isPassage {
+            guard let p = position(of: o), !(dismissedOpenings ?? []).contains(where: { simd_distance($0, p) < 0.4 }) else { continue }
+            let near = rest.indices.filter { rest[$0].wallID == o.wallID }.compactMap { i in old.position(of: rest[i]).map { (i, simd_distance($0, p)) } }.min { $0.1 < $1.1 }
+            if let near, near.1 < 0.4 { o.id = rest.remove(at: near.0).id }
+            else { o.id = (1...).lazy.map { Opening.passageID(o.wallID, $0) }.first { !used.contains($0) }! }
+            used.insert(o.id)
+            out.append(o)
+        }
+        for var o in rest where o.kind != .opening || [o.width, o.height, o.sill].contains(where: { $0.origin == .manual }) {
+            guard let p = old.position(of: o), let w = walls.first(where: { $0.id == o.wallID }) else { continue }
+            o.center = simd_dot(p - w.start, w.direction)
+            if o.center > 0, o.center < w.length.value { out.append(o) }
+        }
+        openings = openings.filter { !$0.isPassage } + out
+        warnings.removeAll { $0.hasSuffix(Opening.passageWarningEnd) }
+        if !out.isEmpty { warnings.insert(Opening.passageWarning(out.count), at: 0) }
+    }
+
+    private func position(of o: Opening) -> SIMD2<Double>? { walls.first { $0.id == o.wallID }.map { $0.start + $0.direction * o.center } }
+
+    /// Apaga vãos e lembra onde estavam, para não voltarem na próxima medição.
+    public mutating func removeOpenings(at offsets: IndexSet) {
+        dismissedOpenings = (dismissedOpenings ?? []) + offsets.compactMap { position(of: openings[$0]) }
+        for i in offsets.sorted(by: >) { openings.remove(at: i) }
+    }
+}
+
+extension Opening {
+    /// Vão que o RoomPlan não entregou. O identificador é o da parede com um número no fim.
+    static func passageID(_ wall: UUID, _ n: Int) -> UUID {
+        var id = wall.uuid
+        id.14 ^= 1
+        id.15 ^= UInt8(truncatingIfNeeded: n)
+        return UUID(uuid: id)
+    }
+    var isPassage: Bool { withUnsafeBytes(of: id.uuid) { a in withUnsafeBytes(of: wallID.uuid) { b in a.prefix(14).elementsEqual(b.prefix(14)) && a[14] == b[14] ^ 1 } } }
+    fileprivate static let passageWarningEnd = "vão(s) que só o LiDAR viu. Confira se é porta, janela ou passagem."
+    static func passageWarning(_ n: Int) -> String { "\(n) \(passageWarningEnd)" }
 }
 
 extension Wall {
@@ -244,7 +303,7 @@ extension RecordedSession {
     public func remeasured(_ old: Room) async throws -> Room {
         var room = try await process(name: old.name)
         room.electricalPoints = []
-        room.openings.removeAll { o in !old.openings.contains { $0.id == o.id } }
+        room.openings.removeAll { o in !o.isPassage && !old.openings.contains { $0.id == o.id } }
         room.warnings += old.warnings.filter { $0.hasPrefix("Emenda") || ($0.hasPrefix("Interrupção") && manifest.map != nil) }
         return room.keepingEdits(of: old)
     }
@@ -255,8 +314,9 @@ extension RecordedSession {
         let start = try addition.start(), new = try await addition.surfels(from: start.frame), old3D = try await surfels()
         let (correction, warning) = try fit(addition, new, onto: old3D, from: start.origin)
         let merged = try write(addition, from: start.frame, moved: correction, keeping: Set(old.openings.map(\.id)))
-        var room = try await RoomProcessor().process(merged.surfaces(), frames: merged, name: old.name, sessionID: merged.manifest.id)
-        let known = Set(try marks().map(\.id)), located = ElectricalLocator().locate(try merged.marks().filter { !known.contains($0.id) }, in: room)
+        var (room, drift) = try await RoomProcessor().measure(merged.surfaces(), frames: merged, name: old.name, sessionID: merged.manifest.id)
+        try merged.save(drift)
+        let known = Set(try marks().map(\.id)), located = ElectricalLocator().locate(try merged.marks().filter { !known.contains($0.id) }.map { drift?.apply(to: $0) ?? $0 }, in: room)
         room.electricalPoints = located.points
         if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
         if let warning { room.warnings.append(warning) }
@@ -281,10 +341,14 @@ extension RecordedSession {
 
             var lines = try poseLines(), marks = try marks()
             let first = (lines.map(\.index).max() ?? -1) + 1
-            for var line in try addition.poseLines().dropFirst(start) {
+            // A hora conta desde que o iPhone ligou. Se ele reiniciou entre as gravações, a segunda viria antes da primeira.
+            let added = try addition.poseLines().dropFirst(start), end = lines.map(\.timestamp).max() ?? 0
+            let later = added.first.map { $0.timestamp <= end ? end + 60 - $0.timestamp : 0 } ?? 0
+            for var line in added {
                 guard line.pose.count == 16 else { throw StoreError.corruptFrame(line.index) }
                 let source = line.index
                 line.index += first
+                line.timestamp += later
                 let pose = m * simd_float4x4(columns: (SIMD4(line.pose[0..<4]), SIMD4(line.pose[4..<8]), SIMD4(line.pose[8..<12]), SIMD4(line.pose[12..<16])))
                 line.pose = (0..<4).flatMap { c in (0..<4).map { pose[c][$0] } }
                 for (ext, present) in [("depth", line.depthSize != nil), ("conf", line.depthSize != nil), ("jpg", line.hasImage)] where present {
@@ -297,6 +361,7 @@ extension RecordedSession {
             for var mark in try addition.marks() {
                 let p = m * SIMD4(mark.position, 1)
                 mark.position = SIMD3(p.x, p.y, p.z)
+                mark.timestamp = mark.timestamp.map { $0 + later }
                 if let photo = mark.photo { try? fm.copyItem(at: addition.url.appending(path: photo), to: path(photo)) }
                 marks.append(mark)
             }

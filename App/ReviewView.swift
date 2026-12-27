@@ -186,7 +186,7 @@ struct ReviewView: View {
                         }
                     }
                 }
-                .onDelete { room.openings.remove(atOffsets: $0) }
+                .onDelete { room.removeOpenings(at: $0) }
                 if room.openings.isEmpty { Text("Nenhum vão detectado.").foregroundStyle(.secondary) }
             } header: { Text("Portas e janelas") } footer: {
                 if room.openings.contains(where: { $0.kind == .door }) { Text("O sensor não vê para que lado a porta abre. Fique dentro do cômodo, de frente para a porta fechada, e escolha.") }

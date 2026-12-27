@@ -72,9 +72,62 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     #expect(!room.warnings.contains { $0.contains("Emenda") }, "\(room.warnings)")
     #expect(try session.frameCount() == 90)
     #expect(session.canContinue)
+    // As duas começam na mesma hora, como quando o iPhone reinicia: na juntada, a segunda vem depois.
+    let times = try session.poseLines().map(\.timestamp)
+    #expect(zip(times, times.dropFirst()).allSatisfy { $0 < $1 })
     // As originais seguem inteiras até quem chamou salvar.
     #expect(try first.frameCount() == 30 && second.frameCount() == 60)
     #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).allSatisfy { $0.hasSuffix(".lidarsession") })
+}
+
+@Test func markFollowsTheCorrectedWalls() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var s = SyntheticRoom()
+    s.noise = 0.006
+    s.pause = 20
+    s.positions = [SIMD2(1.3, 1.0), SIMD2(1.4, 1.1), SIMD2(1.3, 2.5), SIMD2(1.2, 1.2)]
+    s.drift = [.zero, SIMD2(0.02, 0.01), SIMD2(0.035, 0.02), SIMD2(0.05, -0.02)]
+    let session = try await record(s, walls: Set(0..<6), in: dir)
+    // Tomada a 1,90 m do canto, marcada no fim, quando o aparelho se achava 5 cm para o lado.
+    var mark = ElectricalMark(kind: .outlet, position: SIMD3(1.95, -1.1, 0.02), source: .user)
+    mark.timestamp = try session.poseLines().last?.timestamp
+    try (JSON.encoder.encode(mark) + Data("\n".utf8)).write(to: session.url.appending(path: "marks.jsonl"))
+    let room = try await session.process(name: "Sala"), p = try #require(room.electricalPoints.first?.position(in: room))
+    #expect(abs(p.x - 1.9) < 0.015, "\(p)")
+    #expect(session.drift() != nil)
+}
+
+@Test func beamsSurviveRemeasuring() {
+    func beam(_ y: Double, _ status: ElectricalPoint.Status) -> Beam { Beam(id: UUID(), start: SIMD2(0, y), end: SIMD2(4, y), width: Measure(0.1, .deduced), drop: Measure(0.3, .measured), status: status) }
+    var old = Room(name: "Sala", walls: [], openings: [], ceilingHeight: Measure(2.7, .measured), isClosed: false), new = old
+    old.beams = [beam(1, .rejected), beam(1.4, .confirmed), beam(3, .confirmed)]
+    new.beams = [beam(1.38, .pending), beam(1.02, .pending)]
+    let kept = new.keepingEdits(of: old).beams ?? []
+    #expect(kept.map(\.status) == [.confirmed, .rejected, .confirmed] && kept.last?.start.y == 3)
+    new.beams = nil
+    #expect(new.keepingEdits(of: old).beams?.count == 2)  // a descartada não volta
+}
+
+@Test func deletedPassageStaysDeleted() async throws {
+    var s = SyntheticRoom()
+    s.noise = 0.004
+    s.hidesOpenings = true
+    s.beyond = 1
+    let fresh = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    var old = fresh
+    #expect(old.openings.map(\.isPassage) == [true])
+    old.openings[0].kind = .door
+    old.openings[0].id = Opening.passageID(old.openings[0].wallID, 2)  // da outra vez havia outra antes dela
+    var again = fresh.keepingEdits(of: old)
+    #expect(again.openings.map(\.id) == old.openings.map(\.id) && again.openings[0].kind == .door)
+    // Uma medição que não a viu não apaga o que o usuário editou.
+    var blind = fresh
+    blind.openings = []
+    #expect(blind.keepingEdits(of: old).openings.count == 1)
+    old.removeOpenings(at: [0])
+    again = fresh.keepingEdits(of: old)
+    #expect(again.openings.isEmpty && !again.warnings.contains { $0.contains("só o LiDAR viu") })
 }
 
 @Test func ceilingAboveMouldingIsFound() async throws {

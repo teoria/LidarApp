@@ -103,6 +103,10 @@ struct NoFrames: FrameSource {
     let others = fit.walls.indices.filter { $0 != host }.map { fit.walls[$0].length.value - before[$0] }
     #expect(abs(others.reduce(0, +) - 0.10) < 0.002, "\(others)")
     #expect(TapeReport(fit.walls) == nil)
+    // A viga vai de parede a parede antes e depois.
+    room.beams = [room.beam(along: room.walls[host].id, distance: 0.6, width: 0.2, drop: 0.3)!]
+    let beam = try room.adjustedToTape().beams![0]
+    #expect(abs(simd_distance(beam.start, beam.end) - 4.30) < 0.001 && abs(simd_distance(room.beams![0].start, room.beams![0].end) - 4.20) < 0.001)
     room.walls[host].tapeLength = 42  // vírgula esquecida
     #expect(throws: TapeFitError.inconsistent) { try room.adjustedToTape() }
 }
@@ -232,4 +236,44 @@ struct NoFrames: FrameSource {
     #expect(room.isClosed && room.outline.count == 8)
     #expect(room.outline.contains { abs($0.length.value - 0.12) < 0.005 })
     #expect(room.outline.allSatisfy { min(abs($0.direction.x), abs($0.direction.y)) < 0.001 })
+}
+
+@Test func crossingBeamsAreSeparated() {
+    let box = [SIMD2(0.0, 0), SIMD2(4, 0), SIMD2(4, 4), SIMD2(0, 4)]
+    for yaw in [0.0, 0.4] {
+        let axis = SIMD2(cos(yaw), sin(yaw)), side = SIMD2(-axis.y, axis.x), polygon = box.map { axis * $0.x + side * $0.y }
+        var finder = BeamFinder(SIMD2(-3, -3), SIMD2(6, 6), floorY: 0, ceilingY: 2.7)
+        // Duas vigas de 20 cm em cruz, a 30 cm do teto.
+        for u in stride(from: 0.01, to: 4, by: 0.02) { for v in stride(from: 1.91, to: 2.1, by: 0.02) {
+            finder.add(axis * u + side * v, 2.4)
+            finder.add(axis * v + side * u, 2.4)
+        } }
+        let (beams, lowered) = finder.beams(ceiling: 2.7, polygon: polygon, axis: axis)
+        #expect(beams.count == 2 && lowered == 0, "\(yaw) \(beams.count) \(lowered)")
+        #expect(beams.allSatisfy { abs(simd_distance($0.start, $0.end) - 4) < 0.1 && abs($0.width.value - 0.2) < 0.08 }, "\(beams)")
+    }
+}
+
+@Test func windowAboveDoorIsKept() async throws {
+    let s = SyntheticRoom()
+    var scan = s.scan, top = scan.surfaces.first { $0.kind == .door }!
+    top.id = UUID()
+    top.kind = .window
+    top.height = 0.3
+    top.center.y += 2.1 / 2 + 0.1 + 0.15
+    scan.surfaces.append(top)
+    #expect(try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala").openings.count == 3)
+}
+
+@Test func twoPiecesOfOneWallAreNotARoom() async throws {
+    var scan = SyntheticRoom().scan
+    var a = scan.surfaces.first { $0.kind == .wall && abs($0.width - 4.2) < 0.01 }!, b = a
+    (a.width, b.width) = (0.6, 0.6)
+    a.center.x = 0.3
+    b.center.x = 0.9
+    b.center.z -= 0.04
+    b.id = UUID()
+    scan.surfaces = [a, b]
+    let room = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    #expect(!room.isClosed && Set(room.walls.map(\.id)).count == room.walls.count)
 }

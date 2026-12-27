@@ -156,6 +156,7 @@ public actor SessionRecorder {
         let center = SIMD2(Double(frame.imageSize.x) / 2, Double(frame.imageSize.y) / 2)
         guard let position = frame.worldPoint(at: center) else { return false }
         var mark = ElectricalMark(kind: kind, position: position, source: .user)
+        mark.timestamp = frame.timestamp
         if case .pixels(let buffer)? = frame.image {
             let name = "marks/\(mark.id.uuidString).jpg"
             try writeJPEG(buffer, to: url.appending(path: name))
@@ -238,13 +239,22 @@ public struct RecordedSession: FrameSource {
 
     /// Do scan gravado ao cômodo, com os pontos elétricos marcados. É o caminho único do app e do replay.
     public func process(name: String, parameters: ProcessingParameters = .init()) async throws -> Room {
-        var room = try await RoomProcessor(parameters: parameters).process(surfaces(), frames: self, name: name, sessionID: manifest.id)
-        let located = ElectricalLocator().locate(try marks(), in: room)
+        var (room, drift) = try await RoomProcessor(parameters: parameters).measure(surfaces(), frames: self, name: name, sessionID: manifest.id)
+        try save(drift)
+        let located = ElectricalLocator().locate(try marks().map { drift?.apply(to: $0) ?? $0 }, in: room)
         room.electricalPoints = located.points
         if let warning = try interruption() { room.warnings.append(warning) }
         if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
         return room
     }
+
+    /// Correção de posição da última medição. As fotos das paredes, feitas depois, usam a mesma.
+    private var driftURL: URL { url.appending(path: "drift.json") }
+    func save(_ drift: DriftCorrection?) throws {
+        if let drift { try JSONEncoder().encode(drift).write(to: driftURL, options: .atomic) }
+        else if FileManager.default.fileExists(atPath: driftURL.path) { try FileManager.default.removeItem(at: driftURL) }
+    }
+    func drift() -> DriftCorrection? { (try? Data(contentsOf: driftURL)).flatMap { try? JSONDecoder().decode(DriftCorrection.self, from: $0) } }
 
     /// Pausa no meio da gravação, como atender uma ligação. O aparelho volta alguns centímetros fora do lugar.
     func interruption() throws -> String? {

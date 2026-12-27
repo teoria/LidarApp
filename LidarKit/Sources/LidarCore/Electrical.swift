@@ -80,6 +80,8 @@ public struct ElectricalMark: Codable, Sendable {
     public var position: SIMD3<Float>
     public var source: Source
     public var photo: String?
+    /// Hora do quadro, para corrigir a posição junto com as paredes.
+    public var timestamp: Double?
     public init(kind: ElectricalPoint.Kind, position: SIMD3<Float>, source: Source, photo: String? = nil) {
         self.kind = kind
         self.position = position

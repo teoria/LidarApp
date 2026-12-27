@@ -59,21 +59,32 @@ struct DriftSolver {
 }
 
 /// Correção de posição ao longo da gravação.
-struct DriftCorrection {
+struct DriftCorrection: Codable {
     /// Hora do meio de cada intervalo.
     var times: [Double]
     /// Erro no plano da planta e na altura, por intervalo.
     var errors: [SIMD3<Double>]
     var largest: Double { errors.map(simd_length).max() ?? 0 }
 
-    func apply(to frame: Frame) -> Frame {
-        guard let next = times.firstIndex(where: { $0 >= frame.timestamp }) ?? times.indices.last else { return frame }
+    /// O que tirar da posição, no mundo do ARKit, naquela hora.
+    private func error(at time: Double) -> SIMD3<Float> {
+        guard let next = times.firstIndex(where: { $0 >= time }) ?? times.indices.last else { return .zero }
         let before = max(0, next - 1), span = times[next] - times[before]
         // Entre duas gravações, ou depois de uma pausa, vale o intervalo mais perto: não há caminho a interpolar.
-        let share = span > 10 ? (frame.timestamp - times[before] < span / 2 ? 0 : 1) : span > 0 ? min(1, max(0, (frame.timestamp - times[before]) / span)) : 1
+        let share = span > 10 ? (time - times[before] < span / 2 ? 0 : 1) : span > 0 ? min(1, max(0, (time - times[before]) / span)) : 1
         let e = errors[before] + (errors[next] - errors[before]) * share
+        return SIMD3(Float(e.x), Float(e.z), Float(-e.y))
+    }
+    func apply(to frame: Frame) -> Frame {
         var frame = frame
-        frame.pose.columns.3 -= SIMD4(Float(e.x), Float(e.z), Float(-e.y), 0)
+        frame.pose.columns.3 -= SIMD4(error(at: frame.timestamp), 0)
         return frame
+    }
+    /// O ponto marcado anda junto com as paredes. Marcação antiga não guarda a hora e fica onde estava.
+    func apply(to mark: ElectricalMark) -> ElectricalMark {
+        guard let time = mark.timestamp else { return mark }
+        var mark = mark
+        mark.position -= error(at: time)
+        return mark
     }
 }

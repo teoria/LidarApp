@@ -69,6 +69,8 @@ public struct Room: Codable, Sendable, Identifiable {
     public var notes: String?
     /// Vigas e rebaixos achados no teto. Entram na entrega só depois de confirmados.
     public var beams: [Beam]?
+    /// Onde estavam os vãos que o usuário apagou, nas coordenadas do cômodo.
+    public var dismissedOpenings: [SIMD2<Double>]?
 
     public init(name: String, sessionID: UUID? = nil, walls: [Wall], openings: [Opening],
                 ceilingHeight: Measure, isClosed: Bool, warnings: [String] = []) {
