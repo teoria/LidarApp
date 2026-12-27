@@ -37,6 +37,9 @@ struct ProjectsView: View {
             .navigationTitle("Projetos")
             .navigationDestination(for: UUID.self) { ProjectView(projectID: $0) }
             .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    NavigationLink { HelpView() } label: { Text("Ajuda") }
+                }
                 ToolbarItem(placement: .bottomBar) {
                     Button("Novo projeto") { name = ""; creating = true }.buttonStyle(.borderedProminent)
                 }
@@ -289,6 +292,7 @@ struct PrepareView: View {
                     Label("Ande devagar e feche a volta no ponto de partida.", systemImage: "figure.walk")
                     Label("Para tomadas, interruptores e luzes, mire de perto e toque em Marcar ponto.", systemImage: "powerplug")
                     Label("Mostre piso e teto junto com um trecho de parede.", systemImage: "arrow.up.and.down")
+                    NavigationLink { HelpView(topic: .escanear) } label: { Label("Como escanear bem", systemImage: "questionmark.circle") }
                 }
                 let warnings = deviceWarnings()
                 if !warnings.isEmpty {
