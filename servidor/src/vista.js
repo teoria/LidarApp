@@ -41,5 +41,5 @@ ${semVer.length > 0 && html`<p>Paredes sem verificação completa, que podem ter
   })}
 <section><h2>Sobre as medidas</h2>
 <p>O levantamento foi feito com o sensor LiDAR de um aparelho Apple. Valores como 4,20 foram medidos pelo sensor ou digitados. Valores como <span class="deduzido">4,20*</span> foram deduzidos.</p>
-<ul>${RESSALVAS.map(r => html`<li>${r}</li>`)}<li>Confira com trena o que for crítico, como marcenaria e esquadrias.</li><li>A espessura das paredes vale <span class="deduzido">0,15*</span> m para fora da face medida quando não foi informada, ou o vazio entre dois cômodos vizinhos.</li></ul></section>`
+<ul>${RESSALVAS.map(r => html`<li>${r}</li>`)}<li>Confira com trena o que for crítico, como marcenaria e esquadrias.</li><li>A espessura das paredes vale <span class="deduzido">0,15*</span> m para fora da face medida quando não foi informada. Entre dois cômodos vizinhos, é a distância entre as faces.</li></ul></section>`
 }

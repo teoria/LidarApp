@@ -7,7 +7,7 @@ import { Erro } from './resposta.js'
 import { svg } from './svg.js'
 
 const planta = eletrica => (projeto, andar) => {
-  exigirPronto(andar.rooms)
+  exigirPronto(andar.rooms, { comVigas: !eletrica })
   return svg(andar.rooms, { titulo: `${eletrica ? 'Pontos elétricos' : 'Planta baixa'}: ${projeto.name}, ${andar.name}`, eletrica, completa: true }).toString()
 }
 export const FORMATOS = {

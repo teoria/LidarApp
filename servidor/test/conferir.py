@@ -37,8 +37,10 @@ assert set(spaces) == {"Sala", "Quarto", "Suíte"}
 near(spaces["Sala"], 4 * 3 * 2.7, "Sala")
 near(spaces["Quarto"], 3 * 3 * 2.7, "Quarto")
 walls = {w.Name: w for w in model.by_type("IfcWall")}
-# Parede entre os dois cômodos: metade do vazio de 15 cm, cantos emendados com 15 cm e 20 cm dos lados, e a porta furada.
-near(volume(walls["Sala A"]), 0.075 * (4 + 4.35) / 2 * 2.7 - 0.8 * 2.1 * 0.075, "parede com porta")
+# O quarto fica atrás de 2,15 m da parede da porta, com 15 cm de vazio: ali a sala leva metade. No resto são 15 cm,
+# as pontas crescem em esquadria até as paredes do lado, de 15 e 20 cm, e a porta sai furada.
+base = 2.15 * 0.075 + 0.15 * 0.075 / 2 + 1.85 * 0.15 + 0.2 * 0.15 / 2
+near(volume(walls["Sala A"]), base * 2.7 - 0.8 * 2.1 * 0.075, "parede com porta")
 near(volume(walls["Suíte B"]), 0.15 * (3 + 3.3) / 2 * 1.1, "parede baixa")
 assert ifcopenshell.util.element.get_psets(walls["Sala B"])["Levantamento LiDAR"]["Espessura da parede (m)"] == "0,20"
 beam, = model.by_type("IfcBeam")
@@ -54,10 +56,11 @@ for i, floor in enumerate(["Térreo", "Superior"]):
     assert any(floor in t.dxf.text for t in space.query("TEXT"))
     # Todo texto deduzido sai em laranja, pela cor própria ou pela da camada. A nota de rodapé explica o asterisco.
     for t in space.query("TEXT"):
-        if "*" in t.dxf.text and "Paredes com" not in t.dxf.text:
+        if "*" in t.dxf.text and "Cotas da face" not in t.dxf.text:
             colour = t.dxf.color if t.dxf.color != 256 else drawing.layers.get(t.dxf.layer).dxf.color
             assert colour == 30, t.dxf.text
-    assert len(space.query('LINE[layer=="VIGAS"]')) == (4 if i == 0 else 0)
+    assert len(space.query('LINE[layer=="VIGAS"]')) == (2 if i == 0 else 0)
+    assert space.query('LINE[layer=="PAREDES-EXTERNA"]')
     assert len(space.query("ARC")) == (1 if i == 0 else 0)
     for name in ("svg", "svg-eletrica"):
         root = ET.parse(folder / f"{name}{i}.svg").getroot()

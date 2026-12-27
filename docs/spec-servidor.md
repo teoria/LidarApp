@@ -84,7 +84,7 @@ Sempre `{erro, mensagem}`. `erro` é estável e serve para o app decidir. `mensa
 | 401 | `sem_acesso` | Token vencido ou desligado: entrar de novo |
 | 402 | `plano_pago` | A exportação pede o plano pago |
 | 404 | `projeto_inexistente` | O projeto não existe nesta conta |
-| 409 | `nao_revisado`, `pontos_pendentes`, `fora_da_planta`, `nada_para_desenhar` | Terminar no app e enviar de novo |
+| 409 | `nao_revisado`, `pontos_pendentes`, `vigas_pendentes`, `fora_da_planta`, `nada_para_desenhar` | Terminar no app e enviar de novo |
 | 409 | `limite_de_projetos` | A conta chegou a 200 projetos |
 | 412 | `versao_mais_nova` | Outro aparelho mudou o projeto: perguntar antes de trocar |
 | 412 | `apagado_no_servidor` | Foi apagado no site: perguntar antes de recriar, e enviar sem `If-Match` |
@@ -113,13 +113,13 @@ O servidor aceita `formatVersion` 1. Os campos obrigatórios são os mesmos que 
 Regras:
 
 - Plano pago. Sem ele, 402.
-- Todos os cômodos revisados e todos os pontos confirmados ou descartados.
+- Todos os cômodos revisados, e todos os pontos e vigas confirmados ou descartados. Viga pendente não impede o CSV nem a planta de pontos.
 - Com mais de um cômodo, todos precisam estar posicionados na planta. Isso não vale para o CSV, que não depende de posição.
 - Dado deduzido leva `*` e laranja. Todo arquivo diz o erro esperado e o que não representa.
 
 Regras de desenho que valem para DXF, IFC e SVG:
 
-- **Espessura:** sem `Wall.thickness`, vale 0,15 m deduzido, para fora da face medida. Entre dois cômodos com paredes de frente uma para a outra (até 3 graus, sobrepostas) e vazio de 5 a 40 cm, a espessura é esse vazio, e cada cômodo desenha metade.
+- **Espessura:** sem `Wall.thickness`, vale 0,15 m deduzido, para fora da face medida. Entre dois cômodos com paredes de frente uma para a outra (até 3 graus, sobrepostas) e vazio de 5 a 40 cm, a espessura é esse vazio, e cada cômodo desenha metade. Isso vale só no trecho em que o vizinho existe: no resto, a parede leva a espessura inteira. É a mesma conta do `wallBodies` do Swift.
 - **Vigas:** só as confirmadas. Camada `VIGAS` tracejada no DXF, `IFCBEAM` no IFC, duas linhas tracejadas no SVG.
 - **Portas:** com `Opening.swing`, saem a folha e o arco. Sem ele, só o vão.
 - **Parede baixa:** `Wall.gap` com resposta `baixa` reduz a altura no IFC e no CSV.
@@ -127,7 +127,7 @@ Regras de desenho que valem para DXF, IFC e SVG:
 ## Link para o cliente
 
 - Vale 7, 30 ou 90 dias e pode ser revogado. Cada projeto tem até 20 links válidos.
-- Só pode ser criado com os cômodos revisados e os pontos resolvidos, porque também é uma entrega.
+- Só pode ser criado com os cômodos revisados e os pontos e vigas resolvidos, porque também é uma entrega.
 - Mostra sempre a versão atual. Se ela tiver algo sem revisar, a página diz isso no alto.
 - Não mostra endereço, observações, circuito e tensão, nem os dados da prancha.
 - Link vencido, revogado ou inventado responde o mesmo 404.

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { altura, area, comprimento, contorno, cruz, direcao, distancia, escalar, espessuras, exigirPronto, facesDeFora, letra, menos, metros, niveis, numerar, paraFora, PONTOS, posicao, posicionado, vigas } from './modelo.js'
+import { abertura, altura, area, comprimento, contorno, corpos, cruz, direcao, distancia, escalar, exigirPronto, letra, menos, metros, niveis, numerar, passante, PONTOS, posicao, posicionado, vigas } from './modelo.js'
 
 /** Modelo em IFC4 (STEP), em metros: andares, ambientes, paredes com vãos, portas, janelas, vigas e pontos elétricos visíveis. */
 export function ifc(projeto, data = new Date()) {
@@ -47,7 +47,7 @@ export function ifc(projeto, data = new Date()) {
   por(`IFCRELAGGREGATES(${guid()},$,$,$,${terreno},(${predio}))`)
 
   const alturas = niveis(projeto), andares = projeto.floors.map((andar, i) => {
-    const chao = lugar(lugarPredio, 0, 0, alturas[i].value), comodos = andar.rooms.map(r => posicionado(r) ?? r), esp = espessuras(comodos)
+    const chao = lugar(lugarPredio, 0, 0, alturas[i].value), comodos = andar.rooms.map(r => posicionado(r) ?? r), solidos = corpos(comodos)
     const pavimento = por(`IFCBUILDINGSTOREY(${guid(andar.id)},$,${texto(andar.name)},$,$,${chao},$,$,.ELEMENT.,${n(alturas[i].value)})`)
     descrever(pavimento, [['Origem da altura', alturas[i].origin]])
     const elementos = [], ambientes = []
@@ -58,22 +58,23 @@ export function ifc(projeto, data = new Date()) {
         ambientes.push(ambiente)
         descrever(ambiente, [['Área (m²)', metros(a)], ['Pé-direito (m)', metros(r.ceilingHeight)], ['Teto', r.hasPlasterCeiling ? 'gesso' : 'não informado']])
       }
-      const marcas = numerar(r.openings), faces = facesDeFora(r, esp)
+      const marcas = numerar(r.openings)
       r.walls.forEach((w, i) => {
-        const l = comprimento(w)
-        if (l <= 0.01) return
-        const faixa = altura(r, w), d = direcao(w), e = esp.get(w), base = lugar(chao, ...w.start, 0, d)
+        const c = solidos.get(w)
+        if (!c) return
+        const l = comprimento(w), faixa = altura(r, w), d = direcao(w), base = lugar(chao, ...w.start, 0, d)
         // Eixo x ao longo da parede. Num contorno, o cômodo fica do lado do y positivo.
         const local = p => { const v = menos(p, w.start); return [escalar(v, d), cruz(d, v)] }
-        const planta = [...faces.get(w).map(local), [l, 0], [0, 0]], lado = Math.sign(cruz(d, paraFora(r, w))), t = lado * e.desenho
-        const parede = por(`IFCWALL(${guid(w.id)},$,${texto(`${r.name} ${letra(i)}`)},$,$,${base},${prisma(lado < 0 ? planta : planta.toReversed(), faixa.base, faixa.altura.value)},$,.NOTDEFINED.)`)
+        const planta = c.planta.map(local), lado = Math.sign(cruz(d, c.fora))
+        const parede = por(`IFCWALL(${guid(w.id)},$,${texto(`${r.name} ${letra(i)}`)},$,$,${base},${prisma(lado < 0 ? planta.toReversed() : planta, faixa.base, faixa.altura.value)},$,.NOTDEFINED.)`)
         elementos.push(parede)
-        descrever(parede, [['Origem do comprimento', w.lengthOrigin], ['Espessura da parede (m)', metros(e.valor)], ['Origem da espessura', e.valor.origin], ['Origem da altura', faixa.altura.origin]])
+        descrever(parede, [['Origem do comprimento', w.lengthOrigin], ['Espessura da parede (m)', metros(c.espessura)], ['Origem da espessura', c.espessura.origin], ['Origem da altura', faixa.altura.origin]])
         for (const { marca, vao: o } of marcas) {
           if (o.wallID !== w.id) continue
           const de = Math.max(0, o.center - o.width.value / 2), ate = Math.min(l, o.center + o.width.value / 2), baixo = Math.max(0, o.sill.value), alto = Math.min(pd, o.sill.value + o.height.value)
           if (ate - de <= 0.05 || alto - baixo <= 0.05) continue
-          const furo = por(`IFCOPENINGELEMENT(${guid()},$,${texto(marca)},$,$,${lugar(base, 0, 0, 0)},${bloco(de, ate, t + lado * 0.05, -lado * 0.05, baixo, alto - baixo)},$,.OPENING.)`)
+          const t = lado * c.trechos.find(x => (de + ate) / 2 <= x.ate + 1e-6).fundo, longe = lado * (passante(c, de, ate) + 0.05)
+          const furo = por(`IFCOPENINGELEMENT(${guid()},$,${texto(marca)},$,$,${lugar(base, 0, 0, 0)},${bloco(de, ate, longe, -lado * 0.05, baixo, alto - baixo)},$,.OPENING.)`)
           por(`IFCRELVOIDSELEMENT(${guid()},$,$,$,${parede},${furo})`)
           if (o.kind === 'vao') continue
           // No IFC a porta abre para o y positivo dela: a que abre para o outro lado fica girada meia-volta.
@@ -83,7 +84,7 @@ export function ifc(projeto, data = new Date()) {
           por(`IFCRELFILLSELEMENT(${guid()},$,$,$,${furo},${peca})`)
           elementos.push(peca)
           descrever(peca, [['Origem da largura', o.width.origin], ['Origem da altura', o.height.origin],
-            ...(o.kind === 'porta' ? [['Abertura', o.swing ? `abre para ${o.swing.inward ? 'dentro' : 'fora'} do cômodo` : 'não informada']] : [])])
+            ...(o.kind === 'porta' ? [['Abertura', abertura(r, w, o)]] : [])])
         }
       })
       vigas(r).forEach((v, i) => {

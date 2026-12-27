@@ -1,4 +1,4 @@
-import { area, caixa, cantosDaViga, cheios, comprimento, deduzida, direcao, distancia, espessuras, facesDeFora, folha, furos, mais, medida, metros, miolo, naParede, numerar, paraFora, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
+import { area, caixa, cantosDaViga, cheios, comprimento, deduzida, direcao, distancia, corpos, folha, furos, mais, medida, metros, miolo, naParede, notaDaEspessura, numerar, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
 import { html } from './html.js'
 import { leitura } from './dxf.js'
 
@@ -12,7 +12,7 @@ const c1 = v => (Math.round(v * 10) / 10).toString()
  * @param {object} o `eletrica` desenha os pontos no lugar das medidas; `completa` acrescenta quadro e ressalvas e fixa a escala 1:50.
  */
 export function svg(originais, { titulo, eletrica = false, completa = false, previa = false }) {
-  const comodos = originais.map(r => posicionado(r) ?? r), esp = espessuras(comodos)
+  const comodos = originais.map(r => posicionado(r) ?? r), solidos = corpos(comodos)
   const paredes = comodos.flatMap(r => r.walls)
   // A parede mais longa fica na horizontal.
   const d = direcao(paredes.reduce((a, b) => comprimento(b) > comprimento(a) ? b : a))
@@ -32,25 +32,35 @@ export function svg(originais, { titulo, eletrica = false, completa = false, pre
 
   const numeradas = numerar(comodos.flatMap(r => r.openings)), quadro = []
   let proxima = 0
+  // Primeiro o corpo de todas as paredes, depois os vãos em branco, para furarem também a metade do vizinho.
+  const cheias = [], vazios = []
+  for (const r of comodos) for (const w of r.walls) {
+    const c = solidos.get(w)
+    if (!c) continue
+    const forma = (pontos, tinta) => { limites.push(...pontos.map(em)); return html`<path d="M${pontos.map(p2).join('L')}Z" fill="${tinta}"/>` }
+    cheias.push(...pedacos(r, w, c).map(p => forma(p.contorno, '#dfe5e8')))
+    for (const { a, b } of furos(r, w)) if (b > a) {
+      const ate = vezes(c.fora, passante(c, a, b)), [p, q] = [naParede(w, a), naParede(w, b)]
+      vazios.push(forma([p, q, mais(q, ate), mais(p, ate)], '#fff'))
+    }
+  }
   const desenhos = comodos.map(r => {
-    const proprias = numeradas.slice(proxima, proxima += r.openings.length), faces = facesDeFora(r, esp), saida = []
+    const proprias = numeradas.slice(proxima, proxima += r.openings.length), saida = []
     for (const w of r.walls) {
-      const l = comprimento(w)
-      if (l <= 0.01) continue
-      const fora = paraFora(r, w), dentro = vezes(fora, -1), e = esp.get(w), de = medida(l, w.lengthOrigin)
+      const c = solidos.get(w)
+      if (!c) continue
+      const l = comprimento(w), { fora } = c, dentro = vezes(fora, -1), de = medida(l, w.lengthOrigin)
       const vista = !eletrica || (w.electricalCoverage ?? 0) >= 0.8
-      for (const p of pedacos(r, w, esp, faces)) {
-        limites.push(...p.fora.map(em))
-        saida.push(html`<path d="M${p2(p.dentro[0])}L${p2(p.dentro[1])}L${p2(p.fora[1])}L${p2(p.fora[0])}Z" fill="#dfe5e8"/>`,
-          linha(...p.fora, eletrica ? CINZA : cor(e.valor), 0.8), linha(...p.dentro, eletrica ? vista ? CINZA : LARANJA : cor(de), 2.4, !vista && '12 6'))
+      for (const p of pedacos(r, w, c)) {
+        saida.push(p.externas.map(e => linha(...e.linha, eletrica ? CINZA : e.origem === 'deduzido' ? LARANJA : TINTA, 0.8)), linha(...p.dentro, eletrica ? vista ? CINZA : LARANJA : cor(de), 2.4, !vista && '12 6'))
       }
       for (const furo of furos(r, w)) {
-        const { vao, a, b } = furo, longe = vezes(fora, e.desenho), [p, q] = [naParede(w, a), naParede(w, b)]
+        const { vao, a, b } = furo, longe = vezes(fora, passante(c, a, b)), [p, q] = [naParede(w, a), naParede(w, b)]
         if (b <= a) continue
         saida.push(linha(p, mais(p, longe), TINTA, 1), linha(q, mais(q, longe), TINTA, 1))
         if (vao.kind === 'janela') for (const k of [0.25, 0.75]) saida.push(linha(mais(p, vezes(longe, k)), mais(q, vezes(longe, k)), TINTA, 0.8))
         else saida.push(linha(p, q, CINZA, 0.7, '5 4'))
-        const f = folha(r, w, furo, esp)
+        const f = folha(r, w, furo, c)
         if (f) {
           const [x, y, z] = [f.eixo, f.ponta, f.batente].map(em), sentido = (y[0] - x[0]) * (z[1] - x[1]) - (y[1] - x[1]) * (z[0] - x[0]) > 0 ? 1 : 0
           limites.push(y)
@@ -101,7 +111,7 @@ export function svg(originais, { titulo, eletrica = false, completa = false, pre
     } else {
       if (quadro.length) dizer('Vãos: largura x altura / peitoril', { peso: 700 })
       for (const [s, laranja] of quadro) dizer(s, { tinta: laranja ? LARANJA : TINTA })
-      dizer('Paredes com 0,15 m* para fora da face medida, onde a espessura não foi informada.')
+      dizer(notaDaEspessura(solidos))
     }
     for (const s of RESSALVAS) dizer(s, { tinta: CINZA })
     alto = [Math.max(alto[0], baixo[0] + 560), y]
@@ -109,7 +119,7 @@ export function svg(originais, { titulo, eletrica = false, completa = false, pre
   const [largura, altura] = [alto[0] - baixo[0], alto[1] - baixo[1]]
   // 1:50 é 0,2 mm no papel para cada centímetro.
   const medidas = completa && html` width="${c1(largura / 5)}mm" height="${c1(altura / 5)}mm"`
-  return html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[...baixo, largura, altura].map(c1).join(' ')}"${medidas} role="img" aria-label="${titulo}" fill="none" font-family="Helvetica, Arial, sans-serif"><title>${titulo}</title>${completa && html`<rect x="${c1(baixo[0])}" y="${c1(baixo[1])}" width="${c1(largura)}" height="${c1(altura)}" fill="#fff"/>`}${desenhos}${rodape}${previa && escrever('PRÉVIA, NÃO REVISADA', [baixo[0] + 8, baixo[1] + 18], { lado: 'start', peso: 700, tinta: LARANJA })}</svg>`
+  return html`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${[...baixo, largura, altura].map(c1).join(' ')}"${medidas} role="img" aria-label="${titulo}" fill="none" font-family="Helvetica, Arial, sans-serif"><title>${titulo}</title>${completa && html`<rect x="${c1(baixo[0])}" y="${c1(baixo[1])}" width="${c1(largura)}" height="${c1(altura)}" fill="#fff"/>`}${cheias}${vazios}${desenhos}${rodape}${previa && escrever('PRÉVIA, NÃO REVISADA', [baixo[0] + 8, baixo[1] + 18], { lado: 'start', peso: 700, tinta: LARANJA })}</svg>`
 }
 
 /** Tipos presentes, com nome e contagem. */

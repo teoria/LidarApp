@@ -1,23 +1,23 @@
-import { altura, area, caixa, cantosDaViga, comprimento, contorno, deduzida, direcao, distancia, espessuras, exigirPronto, facesDeFora, folha, furos, mais, medida, menos, metros, miolo, naParede, paraFora, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
+import { altura, area, caixa, cantosDaViga, comprimento, deduzida, direcao, distancia, corpos, exigirPronto, folha, furos, mais, medida, menos, metros, miolo, naParede, notaDaEspessura, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
 
 const LARANJA = 30
 const CAMADAS = [
-  ['PAREDES', 7], ['PAREDES-DEDUZIDAS', LARANJA, true], ['PORTAS', 3], ['JANELAS', 5], ['VAOS', 8, true],
-  ['COTAS', 1], ['COTAS-DEDUZIDAS', LARANJA], ['TEXTOS', 7], ['ELETRICA', 6], ['VIGAS', 4, true],
+  ['PAREDES', 7], ['PAREDES-DEDUZIDAS', LARANJA, true], ['PAREDES-EXTERNA', 9], ['PORTAS', 3], ['JANELAS', 5], ['VAOS', 8, true],
+  ['COTAS', 1], ['COTAS-DEDUZIDAS', LARANJA], ['TEXTOS', 7], ['ELETRICA', 6], ['VIGAS', 40, true],
 ]
 
 /** Planta de um andar em DXF R12 (AC1009), em metros. O R12 não declara a unidade, então ela vai num texto do desenho. */
 export function dxf(projeto, andar) {
   exigirPronto(andar.rooms)
-  const comodos = andar.rooms.map(r => posicionado(r) ?? r), esp = espessuras(comodos), limites = []
+  const comodos = andar.rooms.map(r => posicionado(r) ?? r), solidos = corpos(comodos), limites = []
   const par = (codigo, valor) => `${codigo}\r\n${valor}\r\n`
   const n = v => v.toFixed(6)
   const ponto = (p, i = 0) => par(10 + i, n(p[0])) + par(20 + i, n(p[1])) + par(30 + i, '0.0')
   let corpo = ''
-  const linha = (a, b, camada) => {
+  const linha = (a, b, camada, laranja = false) => {
     if (distancia(a, b) <= 1e-6) return
     limites.push(a, b)
-    corpo += par(0, 'LINE') + par(8, camada) + ponto(a) + ponto(b, 1)
+    corpo += par(0, 'LINE') + par(8, camada) + (laranja ? par(62, LARANJA) : '') + ponto(a) + ponto(b, 1)
   }
   const texto = (s, p, camada, { tamanho = 0.1, angulo = 0, laranja = false } = {}) => {
     // Quebra de linha num nome partiria o arquivo no meio de um grupo.
@@ -26,30 +26,27 @@ export function dxf(projeto, andar) {
   }
 
   for (const r of comodos) {
-    const faces = facesDeFora(r, esp), emendadas = contorno(r)
     for (const w of r.walls) {
-      const l = comprimento(w)
-      if (l <= 1e-6) continue
-      const d = direcao(w), fora = paraFora(r, w), dentro = vezes(fora, -1), e = esp.get(w), angulo = leitura(d)
-      const camada = w.lengthOrigin === 'deduzido' ? 'PAREDES-DEDUZIDAS' : 'PAREDES', camadaFora = deduzida(e.valor) ? 'PAREDES-DEDUZIDAS' : camada
-      for (const p of pedacos(r, w, esp, faces)) {
-        linha(...p.dentro, camada)
-        linha(...p.fora, camadaFora)
-        // Nas ombreiras a parede é cortada; nos cantos ela continua na vizinha.
-        if (p.a > 1e-6 || !emendadas.includes(w)) linha(p.dentro[0], p.fora[0], camadaFora)
-        if (l - p.b > 1e-6 || !emendadas.includes(w)) linha(p.dentro[1], p.fora[1], camadaFora)
+      const c = solidos.get(w)
+      if (!c) continue
+      const l = comprimento(w), d = direcao(w), { fora } = c, dentro = vezes(fora, -1), angulo = leitura(d)
+      for (const p of pedacos(r, w, c)) {
+        linha(...p.dentro, w.lengthOrigin === 'deduzido' ? 'PAREDES-DEDUZIDAS' : 'PAREDES')
+        for (const e of p.externas) linha(...e.linha, 'PAREDES-EXTERNA', e.origem === 'deduzido')
       }
       for (const furo of furos(r, w)) {
         const { vao, a, b } = furo, propria = { porta: 'PORTAS', janela: 'JANELAS', vao: 'VAOS' }[vao.kind]
-        linha(naParede(w, a), naParede(w, b), propria)
-        if (vao.kind === 'janela') linha(mais(naParede(w, a), vezes(fora, e.desenho)), mais(naParede(w, b), vezes(fora, e.desenho)), propria)
-        const f = folha(r, w, furo, esp)
+        if (b <= a) continue
+        const [p, q] = [naParede(w, a), naParede(w, b)], ate = vezes(fora, passante(c, a, b))
+        for (const [x, y] of [[p, q], [mais(p, ate), mais(q, ate)]]) linha(x, y, propria)
+        for (const x of [p, q]) linha(x, mais(x, ate), 'PAREDES-EXTERNA', deduzida(c.espessura))
+        const f = folha(r, w, furo, c)
         if (f) {
           linha(f.eixo, f.ponta, propria)
           const graus = p => { const v = menos(p, f.eixo); return (Math.atan2(v[1], v[0]) * 180 / Math.PI + 360) % 360 }
           // O arco do DXF é sempre anti-horário.
-          const x = graus(f.ponta), y = graus(f.batente), [de, ate] = (y - x + 360) % 360 < 180 ? [x, y] : [y, x]
-          corpo += par(0, 'ARC') + par(8, propria) + ponto(f.eixo) + par(40, n(f.raio)) + par(50, n(de)) + par(51, n(ate))
+          const x = graus(f.ponta), y = graus(f.batente), [de, fim] = (y - x + 360) % 360 < 180 ? [x, y] : [y, x]
+          corpo += par(0, 'ARC') + par(8, propria) + ponto(f.eixo) + par(40, n(f.raio)) + par(50, n(de)) + par(51, n(fim))
         }
         const partes = [vao.width, vao.height, ...(vao.kind === 'janela' ? [vao.sill] : [])]
         texto(`${metros(vao.width)} x ${metros(vao.height)}${vao.kind === 'janela' ? ` / ${metros(vao.sill)}` : ''}`,
@@ -58,14 +55,15 @@ export function dxf(projeto, andar) {
       // Cota fora do cômodo, ou só o número por dentro quando há vizinhos.
       const cota = w.lengthOrigin === 'deduzido' ? 'COTAS-DEDUZIDAS' : 'COTAS', valor = metros(medida(l, w.lengthOrigin)), centro = naParede(w, l / 2)
       if (comodos.length > 1) { texto(valor, mais(centro, vezes(dentro, 0.25)), cota, { tamanho: 0.08, angulo }); continue }
-      const longe = Math.max(0.35, e.desenho + 0.2)
+      const fundo = Math.max(...c.trechos.map(t => t.fundo)), longe = fundo + 0.25
       linha(mais(w.start, vezes(fora, longe)), mais(w.end, vezes(fora, longe)), cota)
-      for (const ponta of [w.start, w.end]) linha(mais(ponta, vezes(fora, e.desenho + 0.05)), mais(ponta, vezes(fora, longe + 0.07)), cota)
+      for (const ponta of [w.start, w.end]) linha(mais(ponta, vezes(fora, fundo + 0.05)), mais(ponta, vezes(fora, longe + 0.07)), cota)
       texto(valor, mais(centro, vezes(fora, longe + 0.07)), cota, { angulo })
     }
     for (const v of vigas(r)) {
       const [a, b, c, d] = cantosDaViga(v)
-      for (const [p, q] of [[a, b], [b, c], [c, d], [d, a]]) linha(p, q, 'VIGAS')
+      linha(a, b, 'VIGAS')
+      linha(d, c, 'VIGAS')
       texto(`Viga ${metros(v.width)} x ${metros(v.drop)}`, vezes(mais(v.start, v.end), 0.5), 'VIGAS', { tamanho: 0.07, angulo: leitura(direcao(v)), laranja: deduzida(v.width) || deduzida(v.drop) })
     }
     for (const p of pontosVisiveis(r)) {
@@ -82,7 +80,7 @@ export function dxf(projeto, andar) {
     for (const w of baixas) texto(`Parede baixa, h ${metros(altura(r, w).altura)}`, mais(naParede(w, comprimento(w) / 2), vezes(paraFora(r, w), -0.4)), 'PAREDES-DEDUZIDAS', { tamanho: 0.07, angulo: leitura(direcao(w)) })
   }
   const { baixo, alto } = caixa(limites)
-  const notas = [`${projeto.name}. ${andar.name}. Unidade: metro.`, 'Paredes com 0,15 m* para fora da face medida, onde a espessura não foi informada; entre cômodos, o vazio entre as faces.', ...RESSALVAS]
+  const notas = [`${projeto.name}. ${andar.name}. Unidade: metro.`, notaDaEspessura(solidos), ...RESSALVAS]
   notas.forEach((nota, i) => texto(nota, [(baixo[0] + alto[0]) / 2, baixo[1] - 0.4 - i * 0.18], 'TEXTOS'))
 
   const tipo = (nome, bits, soma, traços) => par(0, 'LTYPE') + par(2, nome) + par(70, '0') + par(3, '') + par(72, '65') + par(73, bits) + par(40, soma) + traços

@@ -1,4 +1,4 @@
-import { altura, area, comprimento, contorno, exigirPronto, furos, medida, metros, perimetro, PONTOS } from './modelo.js'
+import { altura, area, comprimento, contorno, exigirPronto, furos, medida, metros, perimetro, PONTOS, vigas } from './modelo.js'
 
 const pior = origens => origens.includes('deduzido') ? 'deduzido' : origens.includes('manual') ? 'manual' : 'medido'
 
@@ -29,7 +29,7 @@ const campo = s => `"${(/^[=+\-@\t\r]/.test(s) ? "'" + s : s).replaceAll('"', '"
 /** CSV com ponto e vírgula e vírgula decimal, como o Excel em português espera. */
 export function csv(projeto) {
   const comodos = projeto.floors.flatMap(f => f.rooms)
-  exigirPronto(comodos, { juntos: false })
+  exigirPronto(comodos, { juntos: false, comVigas: false })
   const linhas = ['Cômodo;Item;Quantidade;Unidade;Origem']
   for (const r of comodos) {
     const nome = campo(r.name), q = quantitativos(r)
@@ -39,7 +39,7 @@ export function csv(projeto) {
     }
     // Corre no alto da parede, então portas e janelas não descontam.
     if (r.mouldingHeight > 0) linhas.push(`${nome};Moldura do teto;${metros(perimetro(r).value)};m;${perimetro(r).origin}`)
-    for (const [item, n] of [['Portas', q.portas], ['Janelas', q.janelas], ['Vãos', q.vaos], ...q.pontos.map(([k, n]) => [PONTOS[k], n])]) linhas.push(`${nome};${item};${n};un;`)
+    for (const [item, n] of [['Portas', q.portas], ['Janelas', q.janelas], ['Vãos', q.vaos], ...(vigas(r).length ? [['Vigas', vigas(r).length]] : []), ...q.pontos.map(([k, n]) => [PONTOS[k], n])]) linhas.push(`${nome};${item};${n};un;`)
   }
   return '\u{FEFF}' + linhas.join('\r\n') + '\r\n' // a marca faz o Excel ler os acentos
 }

@@ -140,65 +140,104 @@ export function niveis(projeto) {
 
 const PADRAO = 0.15, TRES_GRAUS = Math.cos(3 * Math.PI / 180)
 /**
- * Espessura de cada parede de um andar, com os cômodos já em coordenadas do projeto.
- * `valor` é a espessura da parede; `desenho` é quanto este cômodo desenha dela.
+ * Corpo de cada parede de um andar, com os cômodos nas mesmas coordenadas: a face medida é a interna, e o resto cresce para fora.
+ * Duas faces frente a frente com 5 a 40 cm de vazio são a mesma parede vista dos dois lados: o vazio é a espessura, e cada cômodo desenha metade.
+ * É o `wallBodies` do Swift. `trechos`: `fundo` é o que este cômodo desenha, `outra` vai até a outra face, `junto` diz que o vizinho completa o resto.
  */
-// ponytail: a parede inteira leva a espessura do trecho mais estreito; dividir em trechos quando uma parede longa der para dois vizinhos diferentes.
-export function espessuras(comodos) {
-  const todas = comodos.flatMap(r => r.walls.filter(w => comprimento(w) > 0.01).map(w => ({ r, w, n: paraFora(r, w), d: direcao(w), l: comprimento(w) })))
-  const saida = new Map(comodos.flatMap(r => r.walls.map(w => [w, { valor: w.thickness ?? medida(PADRAO, 'deduzido'), desenho: w.thickness?.value ?? PADRAO }])))
-  for (const p of todas) {
-    let vazio = Infinity
-    for (const q of todas) {
-      if (q.r === p.r || escalar(p.n, q.n) > -TRES_GRAUS) continue
-      // Onde a outra parede cai ao longo desta (s) e para fora dela (h).
-      const pontas = [q.w.start, q.w.end].map(e => menos(e, p.w.start)).map(e => ({ s: escalar(e, p.d), h: escalar(e, p.n) })).sort((x, y) => x.s - y.s)
-      const de = Math.max(0, pontas[0].s), ate = Math.min(p.l, pontas[1].s)
-      if (ate - de < 0.1) continue
-      const h = pontas[0].h + (pontas[1].h - pontas[0].h) * ((de + ate) / 2 - pontas[0].s) / (pontas[1].s - pontas[0].s)
-      if (h >= 0) vazio = Math.min(vazio, h)
+export function corpos(comodos) {
+  const faces = comodos.flatMap(r => r.walls.filter(w => comprimento(w) > 0.01).map(w => ({ w, d: direcao(w), fora: paraFora(r, w) })))
+  const saida = new Map()
+  for (const r of comodos) for (const w of r.walls) {
+    const l = comprimento(w), so = w.thickness ?? medida(PADRAO, 'deduzido')
+    if (l <= 0.01) continue
+    const d = direcao(w), fora = paraFora(r, w), atras = []
+    for (const o of faces) {
+      if (escalar(o.fora, fora) > -TRES_GRAUS) continue
+      const s = [o.w.start, o.w.end].map(p => escalar(menos(p, w.start), d)), de = Math.max(0, Math.min(...s)), ate = Math.min(l, Math.max(...s))
+      if (ate - de <= 0.1) continue
+      const p = naParede(w, (de + ate) / 2), pe = mais(o.w.start, vezes(o.d, escalar(menos(p, o.w.start), o.d))), vazio = escalar(menos(pe, p), fora)
+      if (vazio <= 0.05 - 1e-6 || vazio >= 0.4 + 1e-6) continue
+      // As paredes laterais do vizinho também encostam nesta: o trecho dividido passa um pouco dele.
+      atras.push({ de: Math.max(0, de - PADRAO), ate: Math.min(l, ate + PADRAO), sobra: ate - de, vazio, espessura: w.thickness ?? o.w.thickness ?? medida(vazio, 'medido') })
     }
-    if (vazio >= 0.4) continue
-    const e = saida.get(p.w)
-    // A posição de um cômodo em relação ao outro pode ter vindo de um encaixe, então o vazio entra como dedução.
-    if (vazio >= 0.05 && !p.w.thickness) e.valor = medida(vazio, 'deduzido')
-    // Abaixo de 5 cm não é parede, é erro de posição: só não deixa um cômodo cobrir o outro.
-    e.desenho = Math.min(vazio >= 0.05 ? Infinity : e.desenho, Math.max(vazio / 2, 0.005))
+    atras.sort((x, y) => x.vazio - y.vazio)
+    const trechos = [], cortes = [0, l, ...atras.flatMap(x => [x.de, x.ate])].sort((x, y) => x - y)
+    for (let i = 1; i < cortes.length; i++) {
+      const [de, ate] = [cortes[i - 1], cortes[i]]
+      if (ate - de <= 1e-6) continue
+      const outro = atras.find(x => x.de < (de + ate) / 2 && x.ate > (de + ate) / 2), outra = outro ? Math.min(outro.espessura.value, outro.vazio) : so.value
+      const t = { de, ate, outra, fundo: outro ? outra / 2 : outra, junto: Boolean(outro) && outro.vazio - outra < 0.005, origem: (outro?.espessura ?? so).origin }, antes = trechos.at(-1)
+      if (antes && antes.fundo === t.fundo && antes.outra === t.outra && antes.junto === t.junto && antes.origem === t.origem) antes.ate = ate
+      else trechos.push(t)
+    }
+    saida.set(w, { espessura: atras.length ? atras.reduce((x, y) => y.sobra > x.sobra ? y : x).espessura : so, fora, trechos })
+  }
+  for (const r of comodos) for (const w of r.walls) {
+    const c = saida.get(w)
+    if (!c) continue
+    const d = direcao(w)
+    /** Encontro das faces externas no canto. Sem vizinha, ou quase em linha com ela, a ponta sai reta.
+     *  `linha` é onde a face de fora para de ser vista: quando a vizinha é dividida com outro cômodo, o resto da esquadria fica dentro da parede. */
+    const canto = (p, fundo) => {
+      const quina = mais(p, vezes(c.fora, fundo)), reta = { p: quina, linha: quina, solta: false }
+      const v = r.walls.find(o => o !== w && o.inOutline === w.inOutline && saida.has(o) && Math.min(distancia(o.start, p), distancia(o.end, p)) < 1e-3)
+      if (!v) return { ...reta, solta: true }
+      const o = saida.get(v), { fundo: dela, junto } = distancia(v.start, p) < 1e-3 ? o.trechos[0] : o.trechos.at(-1), det = cruz(c.fora, o.fora)
+      if (Math.abs(det) <= 0.2) return reta
+      const x = [(fundo * o.fora[1] - dela * c.fora[1]) / det, (dela * c.fora[0] - fundo * o.fora[0]) / det]
+      return Math.hypot(...x) < 3 * Math.max(fundo, dela) ? { p: mais(p, x), linha: junto ? quina : mais(p, x), solta: false } : reta
+    }
+    c.pontas = [canto(w.start, c.trechos[0].fundo), canto(w.end, c.trechos.at(-1).fundo)]
+    const [de, ate] = c.pontas.map(x => escalar(menos(x.p, w.start), d)), l = comprimento(w)
+    // Ponta de um pilar estreito: as duas esquadrias se cruzam antes da face externa.
+    if (ate - de < 1e-6) c.bico = mais(w.start, vezes(menos(c.pontas[0].p, w.start), l / (de + l - ate)))
+    c.planta = contornoDoTrecho(w, c, 0, l)
   }
   return saida
 }
 
-/** Pontas da face de fora de cada parede, com os cantos do contorno emendados. */
-export function facesDeFora(r, esp) {
-  const linha = new Map(r.walls.map(w => [w, { d: direcao(w), n: vezes(paraFora(r, w), esp.get(w).desenho) }])), ordem = contorno(r)
-  const canto = (a, b, reserva) => {
-    if (!a || !b || distancia(a.end, b.start) > 0.02) return reserva
-    const x = linha.get(a), y = linha.get(b), sen = cruz(x.d, y.d)
-    if (Math.abs(sen) < 0.1) return reserva
-    const p = mais(a.start, x.n), q = mais(b.start, y.n), c = mais(p, vezes(x.d, cruz(menos(q, p), y.d) / sen))
-    return distancia(c, b.start) < 1 ? c : reserva
+/** Contorno em planta do trecho de `a` a `b`: a face medida, na ida, e a de fora, na volta. */
+export function contornoDoTrecho(w, c, a, b) {
+  const l = comprimento(w), d = direcao(w)
+  if (c.bico) return a > 1e-6 || l - b > 1e-6 ? [naParede(w, a), naParede(w, b)] : [w.start, w.end, c.bico]
+  const [de, ate] = c.pontas.map(x => escalar(menos(x.p, w.start), d)), volta = []
+  const ponto = (s, fundo) => s < 1e-6 ? c.pontas[0].p : l - s < 1e-6 ? c.pontas[1].p : mais(naParede(w, s), vezes(c.fora, fundo))
+  for (const t of c.trechos) {
+    const x = Math.max(a, t.de), y = Math.min(b, t.ate)
+    if (y - x <= 1e-6) continue
+    // A quebra entre dois trechos some quando cai dentro da esquadria.
+    if (x === a || (x > de && x < ate)) volta.push(ponto(x, t.fundo))
+    if (y === b || (y > de && y < ate)) volta.push(ponto(y, t.fundo))
   }
-  return new Map(r.walls.map(w => {
-    const { d, n } = linha.get(w), i = ordem.indexOf(w), reto = [mais(w.start, n), mais(w.end, n)]
-    const faces = i < 0 ? reto : [canto(ordem.at(i - 1), w, reto[0]), canto(w, ordem[(i + 1) % ordem.length], reto[1])]
-    return [w, escalar(menos(faces[1], faces[0]), d) > 0.001 ? faces : reto]
-  }))
+  return [naParede(w, a), naParede(w, b), ...volta.reverse()]
 }
 
-/** Pedaços da parede vista de cima, já sem os vãos: quatro cantos, dois na face medida e dois na de fora. */
-export function pedacos(r, w, esp, faces) {
-  const l = comprimento(w), n = vezes(paraFora(r, w), esp.get(w).desenho), [de, ate] = faces.get(w)
-  return cheios(r, w).map(([a, b]) => ({
-    a, b, dentro: [naParede(w, a), naParede(w, b)], fora: [a < 1e-6 ? de : mais(naParede(w, a), n), l - b < 1e-6 ? ate : mais(naParede(w, b), n)],
-  }))
+/** Até a outra face, no trecho inteiro de um vão. */
+export const passante = (c, a, b) => Math.max(...c.trechos.filter(t => t.de < b && t.ate > a).map(t => t.outra), 0) || c.trechos[0].outra
+
+/** Pedaços cheios da parede, com o contorno e as linhas da face de fora. Onde o vizinho completa a parede não há linha no meio dela. */
+export function pedacos(r, w, c) {
+  const l = comprimento(w), ponto = (s, fundo) => s < 1e-6 ? c.pontas[0].linha : l - s < 1e-6 ? c.pontas[1].linha : mais(naParede(w, s), vezes(c.fora, fundo))
+  return cheios(r, w).map(([a, b]) => {
+    const externas = c.bico ? [] : c.trechos.filter(t => !t.junto && Math.min(b, t.ate) - Math.max(a, t.de) > 1e-6).map(t => ({ linha: [ponto(Math.max(a, t.de), t.fundo), ponto(Math.min(b, t.ate), t.fundo)], origem: t.origem }))
+    if (a < 1e-6 && c.pontas[0].solta) externas.push({ linha: [w.start, c.pontas[0].p], origem: c.trechos[0].origem })
+    if (l - b < 1e-6 && c.pontas[1].solta) externas.push({ linha: [w.end, c.pontas[1].p], origem: c.trechos.at(-1).origem })
+    return { dentro: [naParede(w, a), naParede(w, b)], contorno: contornoDoTrecho(w, c, a, b), externas }
+  })
 }
 
-/** Folha e arco da porta, quando o usuário informou para onde ela abre. */
-export function folha(r, w, { vao, a, b }, esp) {
+/** Folha e arco da porta, quando o usuário informou para onde ela abre. A que abre para fora tem a dobradiça na outra face. */
+export function folha(r, w, { vao, a, b }, c) {
   if (vao.kind !== 'porta' || !vao.swing || b - a < 0.05) return null
-  const n = paraFora(r, w), base = vao.swing.inward ? [0, 0] : vezes(n, esp.get(w).desenho), raio = b - a
+  const base = vezes(c.fora, vao.swing.inward ? 0 : passante(c, a, b)), raio = b - a
   const eixo = mais(naParede(w, vao.swing.hingeAtStart ? a : b), base), batente = mais(naParede(w, vao.swing.hingeAtStart ? b : a), base)
-  return { eixo, batente, ponta: mais(eixo, vezes(n, vao.swing.inward ? -raio : raio)), raio }
+  return { eixo, batente, ponta: mais(eixo, vezes(c.fora, vao.swing.inward ? -raio : raio)), raio }
+}
+/** Como quem está dentro do cômodo, de frente para a porta, a vê. */
+export function abertura(r, w, vao) {
+  if (!vao.swing) return 'Não informada'
+  const inicioADireita = cruz(direcao(w), paraFora(r, w)) < 0
+  return `${vao.swing.inward ? 'Para dentro' : 'Para fora'}, dobradiça à ${vao.swing.hingeAtStart === inicioADireita ? 'direita' : 'esquerda'}`
 }
 
 export function cantosDaViga(b) {
@@ -209,12 +248,13 @@ export function cantosDaViga(b) {
 // MARK: Entrega
 
 /** O que ainda impede uma entrega, na mesma ordem do Swift. Vazio quando pode. */
-export function pendencia(comodos, { juntos = true } = {}) {
+export function pendencia(comodos, { juntos = true, comVigas: olharVigas = true } = {}) {
   if (!comodos.some(r => r.walls.some(w => comprimento(w) > 0.01))) return ['nada_para_desenhar', 'Não há paredes para desenhar.']
   const nomes = lista => lista.slice(0, 5).map(r => r.name).join(', ') + (lista.length > 5 ? ` e mais ${lista.length - 5}` : '')
-  const semRevisao = comodos.filter(r => !r.reviewedAt), comPontos = comodos.filter(r => r.electricalPoints.some(p => p.status === 'pendente')), soltos = comodos.filter(r => !r.placement)
+  const semRevisao = comodos.filter(r => !r.reviewedAt), comPontos = comodos.filter(r => r.electricalPoints.some(p => p.status === 'pendente')), comVigas = comodos.filter(r => r.beams?.some(b => b.status === 'pendente')), soltos = comodos.filter(r => !r.placement)
   if (semRevisao.length) return ['nao_revisado', `Revise no app antes de emitir: ${nomes(semRevisao)}.`]
   if (comPontos.length) return ['pontos_pendentes', `Há pontos elétricos a confirmar em: ${nomes(comPontos)}. Confirme ou descarte cada um na revisão, no app.`]
+  if (olharVigas && comVigas.length) return ['vigas_pendentes', `Há vigas a confirmar em: ${nomes(comVigas)}. Confirme ou descarte cada uma na revisão, no app.`]
   if (juntos && comodos.length > 1 && soltos.length) return ['fora_da_planta', `Posicione na planta do andar, no app: ${nomes(soltos)}.`]
   return null
 }
@@ -222,6 +262,9 @@ export function exigirPronto(comodos, opcoes) {
   const falta = pendencia(comodos, opcoes)
   if (falta) throw new Erro(409, ...falta)
 }
+
+export const notaDaEspessura = solidos => [...solidos.values()].some(c => c.trechos.some(t => t.origem === 'deduzido'))
+  ? 'Cotas da face interna. Espessura de 0,15 m* assumida onde não foi medida.' : 'Cotas da face interna. Espessura das paredes medida ou digitada.'
 
 export const RESSALVAS = [
   'Erro esperado de 1 a 2 cm dentro de cada cômodo; entre cômodos pode ser maior.',
