@@ -103,3 +103,20 @@ test('projetos incompletos ainda abrem', async t => {
   await a.enviar({ ...p, id: '11111111-1111-4111-8111-111111111111', floors: [{ ...p.floors[1] }] })
   assert.match((await a.site.abrir('/projetos/11111111-1111-4111-8111-111111111111')).texto, /ainda não tem cômodos/)
 })
+
+test('desenhar de novo tem limite por conta, e abrir o que já está pronto não gasta', async t => {
+  const s = await subir(t), a = await s.conta('ana@exemplo.com.br'), p = casa()
+  let { etag } = await (await a.enviar(p)).json()
+  const { caminho } = await criar(a, p)
+  for (let i = 0; i < 25; i++) assert.equal((await s.pedir(caminho)).status, 200)
+  const vistos = []
+  for (let i = 0; i < 21; i++) {
+    p.name = `Casa ${i}`;
+    ({ etag } = await (await a.enviar(p, { 'if-match': etag })).json())
+    const r = await s.pedir(caminho)
+    vistos.push(r.status)
+    if (r.status === 200) assert.ok((await r.text()).includes(`Casa ${i}`))
+  }
+  assert.equal(vistos[0], 200)
+  assert.equal(vistos.at(-1), 429)
+})

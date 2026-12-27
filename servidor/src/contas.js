@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { esquecerVistas } from './vista.js'
 import { Erro, ir, json, tela } from './resposta.js'
 import { conferirSenha, guardarSenha, hash, novoToken } from './seguranca.js'
 import { html } from './html.js'
@@ -135,6 +136,7 @@ ${aparelhos.length ? html`<ul class="lista">${aparelhos.map(a => html`<li><span>
     await confirmarSenha(c)
     c.banco.rodar('DELETE FROM contas WHERE id = ?', c.conta.id)
     c.banco.limparRastros()
+    esquecerVistas()
     return tela(200, pagina({ titulo: 'Conta excluída', corpo: html`<h1>Conta excluída</h1><p>A conta, os projetos, os links e os aparelhos ligados foram apagados deste servidor. As cópias de segurança vencem no prazo dito na página de privacidade.</p>` }), c.biscoito('', 0))
   } },
 

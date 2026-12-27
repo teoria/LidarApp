@@ -44,7 +44,7 @@ export function criarApp({ banco, urlPublica, atrasDeProxy = false, cadastroAber
   const rotas = compilar([...basicas, ...contas, ...projetos, ...exportacao, ...links, ...dono, ...privacidade])
   const limites = {
     geral: new Limitador(300, MINUTO), senhaPorIp: new Limitador(30, 15 * MINUTO), senhaPorPar: new Limitador(10, 15 * MINUTO), senhaPorConta: new Limitador(100, 15 * MINUTO),
-    cadastro: new Limitador(10, 60 * MINUTO), envio: new Limitador(60, MINUTO), arquivo: new Limitador(30, MINUTO),
+    cadastro: new Limitador(10, 60 * MINUTO), envio: new Limitador(60, MINUTO), arquivo: new Limitador(30, MINUTO), desenho: new Limitador(20, MINUTO),
   }
   const nomeDoCookie = seguro ? '__Host-sessao' : 'sessao'
 

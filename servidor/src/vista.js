@@ -43,3 +43,23 @@ ${semVer.length > 0 && html`<p>Paredes sem verificação completa, que podem ter
 <p>O levantamento foi feito com o sensor LiDAR de um aparelho Apple. Valores como 4,20 foram medidos pelo sensor ou digitados. Valores como <span class="deduzido">4,20*</span> foram deduzidos.</p>
 <ul>${RESSALVAS.map(r => html`<li>${r}</li>`)}<li>Confira com trena o que for crítico, como marcenaria e esquadrias.</li><li>A espessura das paredes vale <span class="deduzido">0,15*</span> m para fora da face medida quando não foi informada. Entre dois cômodos vizinhos, é a distância entre as faces.</li></ul></section>`
 }
+
+const prontas = new Map()
+/**
+ * A vista de um projeto guardado, refeita só quando ele muda. Desenhar segura o servidor por até 0,6 s no maior projeto,
+ * então os desenhos novos têm limite por conta, inclusive quando quem abre é o cliente.
+ */
+export function vistaPronta(c, p) {
+  const chave = `${p.conta_id} ${p.id}`
+  let v = prontas.get(chave)
+  if (v?.etag !== p.etag) {
+    c.contar('desenho', p.conta_id)
+    v = { etag: p.etag, corpo: vista(JSON.parse(p.modelo)) }
+  }
+  prontas.delete(chave)
+  prontas.set(chave, v)
+  if (prontas.size > 20) prontas.delete(prontas.keys().next().value)
+  return v.corpo
+}
+/** Projeto apagado não pode sobrar na memória. */
+export const esquecerVistas = () => prontas.clear()

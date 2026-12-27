@@ -5,7 +5,7 @@ import { pendencia } from './modelo.js'
 import { campoCsrf, dia, pagina } from './pagina.js'
 import { apagarProjeto, doDono } from './projetos.js'
 import { Erro, ir, tela } from './resposta.js'
-import { vista } from './vista.js'
+import { vistaPronta } from './vista.js'
 
 function lista(c) {
   const projetos = c.banco.todos('SELECT id, nome, atualizado_em FROM projetos WHERE conta_id = ? ORDER BY atualizado_em DESC', c.conta.id)
@@ -28,7 +28,7 @@ function ver(c) {
   const p = doDono(c), projeto = JSON.parse(p.modelo)
   return tela(200, pagina({ titulo: projeto.name, conta: c.conta, csrf: c.csrf, corpo: html`<h1>${projeto.name || 'Sem nome'}</h1>
 <p class="nota">${projeto.address && `${projeto.address}. `}Atualizado em ${dia(p.atualizado_em)}.</p>
-${vista(projeto)}${baixar(c, projeto)}${quadroDeLinks(c, projeto)}
+${vistaPronta(c, p)}${baixar(c, projeto)}${quadroDeLinks(c, projeto)}
 <h2>Apagar</h2><p>Tira o projeto e os links deste site, sem volta. O que está no seu aparelho não muda.</p>
 <form method="post" action="/projetos/${p.id}/apagar">${campoCsrf(c.csrf)}
 <label class="linha"><input type="checkbox" name="certeza" value="sim" required><span>Quero apagar este projeto do site.</span></label><button class="perigo">Apagar o projeto</button></form>` }))

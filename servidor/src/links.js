@@ -5,7 +5,7 @@ import { campoCsrf, dia, pagina } from './pagina.js'
 import { doDono } from './projetos.js'
 import { Erro, ir, tela } from './resposta.js'
 import { hash, novoToken } from './seguranca.js'
-import { vista } from './vista.js'
+import { vistaPronta } from './vista.js'
 
 const DIA = 86400_000, MAX_LINKS = 20
 export const PRAZOS = [7, 30, 90]
@@ -42,9 +42,9 @@ export const rotas = [
   } },
   // Vencido, revogado e inventado têm a mesma resposta.
   { metodo: 'GET', caminho: '/c/:token', quem: 'publico', fazer: c => {
-    const p = c.banco.um('SELECT p.modelo, p.atualizado_em, l.vence_em FROM links l JOIN projetos p ON p.conta_id = l.conta_id AND p.id = l.projeto_id WHERE l.hash = ? AND l.vence_em > ?', hash(c.parametros.token), c.agora)
+    const p = c.banco.um('SELECT p.conta_id, p.id, p.etag, p.modelo, p.atualizado_em, l.vence_em FROM links l JOIN projetos p ON p.conta_id = l.conta_id AND p.id = l.projeto_id WHERE l.hash = ? AND l.vence_em > ?', hash(c.parametros.token), c.agora)
     if (!p) throw new Erro(404, 'link_invalido', 'Este link não existe, venceu ou foi revogado. Peça outro a quem enviou.')
     const projeto = JSON.parse(p.modelo)
-    return tela(200, pagina({ titulo: projeto.name, corpo: html`<h1>${projeto.name}</h1><p class="nota">Levantamento atualizado em ${dia(p.atualizado_em)}. Link válido até ${dia(p.vence_em)}.</p>${vista(projeto)}` }))
+    return tela(200, pagina({ titulo: projeto.name, corpo: html`<h1>${projeto.name}</h1><p class="nota">Levantamento atualizado em ${dia(p.atualizado_em)}. Link válido até ${dia(p.vence_em)}.</p>${vistaPronta(c, p)}` }))
   } },
 ]

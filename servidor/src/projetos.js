@@ -1,4 +1,5 @@
 import { Erro, json } from './resposta.js'
+import { esquecerVistas } from './vista.js'
 import { hash } from './seguranca.js'
 import { lerProjeto, LIMITE_BYTES, UUID } from './formato.js'
 
@@ -16,6 +17,7 @@ export function apagarProjeto(c) {
   const { id } = doDono(c)
   c.banco.rodar('DELETE FROM projetos WHERE conta_id = ? AND id = ?', c.conta.id, id)
   c.banco.limparRastros()
+  esquecerVistas()
 }
 
 const resumo = p => ({ id: p.id, nome: p.nome, etag: p.etag, enviadoEm: iso(p.criado_em), atualizadoEm: iso(p.atualizado_em) })
