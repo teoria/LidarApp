@@ -93,6 +93,8 @@ public struct ProcessingParameters: Sendable {
     public var minColumnPoints = 20
     /// Segundos sem ver a parede para a próxima vista contar como outra passagem.
     public var visitGap = 4.0
+    /// Usa as paredes vistas mais de uma vez para desfazer a deriva do aparelho.
+    public var correctsDrift = true
     public var minColumnCoverage = 0.3
     public var cornerGap = 0.30
     /// Maior abertura que o app fecha sozinho, com uma parede deduzida. Cobre a largura de um corredor.

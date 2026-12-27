@@ -29,8 +29,10 @@ public struct RoomProcessor: Sendable {
         var finder = BeamFinder(low, high, floorY: floorY, ceilingY: ceilingY)
         var floorSeen = PlaneCoverage(low, high, parameters), ceilingSeen = floorSeen
 
+        let drift = parameters.correctsDrift ? try await self.drift(source, fitters, floorY: floorY, ceilingY: ceilingY) : nil
         for try await frame in source.frames() {
             try Task.checkCancellation()
+            let frame = drift?.apply(to: frame) ?? frame
             let camera = SIMD3(plan(SIMD3(frame.pose[3][0], frame.pose[3][1], frame.pose[3][2])), Double(frame.pose[3][1]))
             for i in fitters.indices { fitters[i].begin(frame.timestamp) }
             frame.forEachPoint(parameters) { point in
@@ -115,11 +117,14 @@ public struct RoomProcessor: Sendable {
         if unfitted > 0 { warnings.append("\(unfitted) parede(s) sem confirmação pela profundidade do LiDAR.") }
         if walls.contains(where: \.isCurved) { warnings.append("Há parede curva, desenhada como reta.") }
         for (i, w) in result.enumerated() {
-            if let v = w.visits, v.spread > 0.03 { warnings.append("A parede \(wallTag(i)) mudou \(Int((v.spread * 100).rounded())) cm de lugar entre uma passagem e outra. Confira com a trena.") }
             // Cada par aparece uma vez só.
             if let o = w.opposite, !o.adjusted, o.drift > 0.03, let j = result.firstIndex(where: { $0.id == o.wallID }), j > i || result[j].opposite?.wallID != w.id {
                 warnings.append("As paredes \(wallTag(i)) e \(wallTag(j)) não estão paralelas: \(Int((o.drift * 100).rounded())) cm de diferença na ponta. Confira as diagonais com a trena.")
             }
+        }
+        let moved = result.enumerated().filter { ($0.element.visits?.spread ?? 0) > 0.04 }
+        if let worst = moved.map({ $0.element.visits!.spread }).max() {
+            warnings.append("O iPhone perdeu um pouco a posição: parede \(moved.map { wallTag($0.offset) }.joined(separator: ", ")) com até \(Int((worst * 100).rounded())) cm de diferença entre uma passagem e outra. Confira com a trena.")
         }
         let partial = result.indices.filter { result[$0].coverage.map { $0 < 0.7 } ?? false }
         if !partial.isEmpty { warnings.append("Pouco vista: parede \(partial.map(wallTag).joined(separator: ", ")).") }
@@ -141,6 +146,56 @@ public struct RoomProcessor: Sendable {
         }
         room.warnings = warnings
         return room
+    }
+
+    /// Primeira leitura, com menos pontos: onde cada parede apareceu a cada dois segundos, e a deriva que explica as diferenças.
+    private func drift(_ source: some FrameSource, _ fitters: [WallFitter], floorY: Double, ceilingY: Double) async throws -> DriftCorrection? {
+        var sparse = parameters
+        sparse.pixelStride *= 2
+        let slot = 2.0
+        var first: Double?
+        var walls: [SIMD2<Int>: [Int32]] = [:], levels: [Int: (Peak, Peak)] = [:]
+        for try await frame in source.frames() {
+            try Task.checkCancellation()
+            let start = first ?? frame.timestamp
+            first = start
+            let k = max(0, Int((frame.timestamp - start) / slot))
+            var level = levels[k] ?? (Peak(from: floorY - 0.15, to: floorY + 0.15), Peak(from: ceilingY - 0.5, to: ceilingY + 0.6))
+            var found = [[Int32]?](repeating: nil, count: fitters.count)
+            frame.forEachPoint(sparse) { point in
+                let p = plan(point), y = Double(point.y)
+                var near = false
+                for i in fitters.indices {
+                    guard let (t, face) = fitters[i].offset(p, y) else { continue }
+                    near = near || abs(t) < 0.3
+                    guard face, abs(t) < parameters.wallBand else { continue }
+                    if found[i] == nil { found[i] = walls[SIMD2(k, i)] ?? [Int32](repeating: 0, count: Int((2 * parameters.wallBand / binSize).rounded())) }
+                    found[i]![min(found[i]!.count - 1, Int((t + parameters.wallBand) / binSize))] += 1
+                }
+                if !near { level.0.add(y); level.1.add(y) }
+            }
+            levels[k] = level
+            for i in fitters.indices { if let h = found[i] { walls[SIMD2(k, i)] = h } }
+        }
+        guard let first, levels.count > 3 else { return nil }
+        // Só intervalos com dados: entre duas gravações juntadas pode haver horas.
+        // ponytail: sistema denso, até 300 intervalos (10 minutos de gravação). Mais que isso, junta vizinhos.
+        let order = levels.keys.sorted(), join = (order.count + 299) / 300
+        let slotOf = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($0.element, $0.offset / join) })
+        let heads = stride(from: 0, to: order.count, by: join).map { order[$0..<min($0 + join, order.count)] }
+        let times = heads.map { first + (Double($0.first! + $0.last!) / 2 + 0.5) * slot }
+        let gaps = heads.indices.map { $0 == 0 ? 1 : min(30, Double(heads[$0].first! - heads[$0 - 1].first!)) }
+        func sightings(_ peaks: [(Int, Int, Double)]) -> [DriftSolver.Sighting] { peaks.map { .init(slot: slotOf[$0.0]!, mark: $0.1, offset: $0.2) } }
+        let seen = walls.sorted { ($0.key.x, $0.key.y) < ($1.key.x, $1.key.y) }.compactMap { key, h in
+            histogramPeak(h[...], minimum: 60).map { (key.x, key.y, $0 * binSize - parameters.wallBand) }
+        }
+        let flat = DriftSolver().solve(sightings(seen), normals: fitters.map(\.normal), gaps: gaps)
+        // Piso e teto: o mesmo problema, em pé.
+        let floors = order.compactMap { k in levels[k]!.0.value.map { (k, 0, $0) } }, ceilings = order.compactMap { k in levels[k]!.1.value.map { (k, 1, $0) } }
+        let middle = [median(floors.map(\.2)), median(ceilings.map(\.2))]
+        let up = DriftSolver().solve(sightings((floors + ceilings).map { ($0.0, $0.1, $0.2 - middle[$0.1]) }.filter { abs($0.2) < 0.12 }), normals: [SIMD2(1, 0), SIMD2(1, 0)], gaps: gaps)
+        let out = DriftCorrection(times: times, errors: zip(flat, up).map { SIMD3($0, $1.x) })
+        return out.largest < 0.25 ? out : nil  // mais que isso não é deriva: é mapa quebrado
     }
 
     /// Parede do RoomPlan dona do vão. Sem o vínculo, usa a mais próxima.
@@ -371,7 +426,8 @@ private let binSize = 0.002
 /// Acumula os pontos perto de uma parede num histograma e ajusta a reta da face.
 /// O tamanho não cresce com o scan, e a ordem dos quadros não muda o resultado.
 struct WallFitter {
-    private let center: SIMD2<Double>, direction: SIMD2<Double>, normal: SIMD2<Double>
+    private let center: SIMD2<Double>, direction: SIMD2<Double>
+    let normal: SIMD2<Double>
     private let height: Double
     private let half: Double, yRange: ClosedRange<Double>
     private let holes: [(s: ClosedRange<Double>, y: ClosedRange<Double>)]
@@ -410,6 +466,13 @@ struct WallFitter {
         seen = Array(repeating: 0, count: cellColumns * cellRows)
         frontal = seen
         height = ceilingY - floorY
+    }
+
+    /// Distância à face, e se o ponto cai na parte que serve para medir. Nulo longe do comprimento da parede.
+    func offset(_ p: SIMD2<Double>, _ y: Double) -> (Double, Bool)? {
+        let v = p - center, t = simd_dot(v, normal), s = simd_dot(v, direction)
+        guard abs(s) < half + 0.3 else { return nil }
+        return (t, abs(s) < half - parameters.edgeMargin && yRange.contains(y) && !holes.contains { $0.s.contains(s) && $0.y.contains(y) })
     }
 
     /// Avisa a hora do próximo quadro.
@@ -511,7 +574,7 @@ struct WallFitter {
         for i in 0..<min(seen.isEmpty ? 0 : visits.count, passes.count) {
             for j in 0..<i {
                 let common = passes[i].compactMap { c, t in passes[j][c].map { t - $0 } }
-                if common.count >= 4 { fit.spread = max(fit.spread, abs(median(common))) }
+                if common.count >= min(8, columns / 3 + 1) { fit.spread = max(fit.spread, abs(median(common))) }
             }
         }
         fit.visits = visits.map(columnPeaks).filter { $0.count >= 4 }.count

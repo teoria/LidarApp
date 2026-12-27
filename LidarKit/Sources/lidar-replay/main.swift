@@ -45,6 +45,7 @@ do {
         guard let f = Float(s), f > 0 else { fail(usage) }
         parameters.depthScale = f
     }
+    if CommandLine.arguments.contains("--sem-deriva") { parameters.correctsDrift = false }
     if let target = value("--sintetico") {
         var room = SyntheticRoom()
         room.noise = 0.01

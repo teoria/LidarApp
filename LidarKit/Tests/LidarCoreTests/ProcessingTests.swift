@@ -130,17 +130,35 @@ struct NoFrames: FrameSource {
 }
 
 @Test func wallSeenAgainIsNotDraggedByTheLongerPass() async throws {
-    // Três passagens; na última o aparelho se acha 4 cm para o lado. A parede não pode sair 4 cm fora, e a diferença aparece.
+    // Três passagens; na última o aparelho se acha 6 cm para o lado. A parede não pode sair 6 cm fora, e a diferença aparece.
     var s = SyntheticRoom()
     s.noise = 0.004
     s.pause = 10
     s.positions = [SIMD2(1.3, 1.0), SIMD2(1.4, 1.1), SIMD2(1.3, 2.5)]
-    s.drift = [.zero, .zero, SIMD2(0.04, 0)]
-    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    s.drift = [.zero, .zero, SIMD2(0.06, 0)]
+    var alone = ProcessingParameters()
+    alone.correctsDrift = false
+    let room = try await RoomProcessor(parameters: alone).process(s.scan, frames: s, name: "Sala")
     let left = try #require(room.walls.first { abs($0.start.x) < 0.1 && abs($0.end.x) < 0.1 })
     #expect(abs(left.start.x) < 0.012, "\(left.start)")
-    #expect(left.visits?.count == 3 && abs((left.visits?.spread ?? 0) - 0.04) < 0.012, "\(String(describing: left.visits))")
+    #expect(left.visits?.count == 3 && abs((left.visits?.spread ?? 0) - 0.06) < 0.012, "\(String(describing: left.visits))")
     #expect(room.warnings.contains { $0.contains("entre uma passagem e outra") })
+}
+
+@Test func driftIsUndoneWithTheWallsThemselves() async throws {
+    // O aparelho vai se perdendo: 5 cm no fim. As paredes vistas de novo dizem quanto.
+    var s = SyntheticRoom()
+    s.noise = 0.006
+    s.pause = 20
+    s.positions = [SIMD2(1.3, 1.0), SIMD2(1.4, 1.1), SIMD2(1.3, 2.5), SIMD2(1.2, 1.2)]
+    s.drift = [.zero, SIMD2(0.02, 0.01), SIMD2(0.035, 0.02), SIMD2(0.05, -0.02)]
+    var parameters = ProcessingParameters()
+    parameters.correctsDrift = false
+    let raw = try await RoomProcessor(parameters: parameters).process(s.scan, frames: s, name: "Sala")
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    func spread(_ r: Room) -> Double { r.walls.compactMap(\.visits?.spread).max() ?? 0 }
+    #expect(spread(raw) > 0.04 && spread(room) < 0.012, "\(spread(raw)) \(spread(room))")
+    #expect(maxError(room) < 0.012, "\(lengths(room))")
 }
 
 @Test func almostParallelWallsAreSquaredAndCrookedOnesAreKept() async throws {
