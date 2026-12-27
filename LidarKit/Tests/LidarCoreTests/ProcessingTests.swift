@@ -195,6 +195,15 @@ struct NoFrames: FrameSource {
     #expect(abs(window.width.value - 1.2) < 0.025 && abs(window.sill.value - 1.1) < 0.02, "\(window)")
 }
 
+@Test func flushWindowFrameStaysInTheWindow() async throws {
+    var s = SyntheticRoom()
+    s.noise = 0.004
+    s.windowFrame = 0.07
+    let window = try #require(try await RoomProcessor().process(s.scan, frames: s, name: "Sala").openings.first { $0.kind == .window })
+    #expect(abs(window.width.value - 1.34) < 0.01 && window.width.origin == .deduced, "\(window)")
+    #expect(abs(window.height.value - 1.14) < 0.01 && window.height.origin == .deduced, "\(window)")
+}
+
 @Test func passageMissedByRoomPlanIsFound() async throws {
     var s = SyntheticRoom()
     s.noise = 0.004

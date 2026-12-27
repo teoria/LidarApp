@@ -58,6 +58,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | Decisão | Alternativas | Motivo | Como voltar atrás |
 |---|---|---|---|
 | A borda vem do ponto em que a parede cheia dá lugar ao vão, até 12 cm de onde o RoomPlan disse | Só o RoomPlan | O RoomPlan arredonda vãos | `WallGrid.edge` |
+| Na janela, borda mais de 5 cm para dentro do que o RoomPlan disse não vale: fica o RoomPlan, com asterisco | Medir o miolo | O caixilho rente à parede faz parte da janela. Num banheiro real, a altura caiu de 1,07 para 0,89 m, e a trena deu 1,06 | `RoomProcessor.refined` |
 | Sem contraste claro, vale o RoomPlan, com asterisco | Medir assim mesmo | Porta fechada na mesma face da parede não tem borda visível | A mesma função |
 | Passagem que só o LiDAR viu entra como vão, com aviso | Ignorar | Vão sem porta é o que o RoomPlan mais esquece | `WallGrid.passages` |
 | Vão que você apagou não volta ao medir de novo, e vão ou viga que você editou não some | Refazer tudo | A resposta de quem está no local vale mais que o sensor | `keepingEdits` |

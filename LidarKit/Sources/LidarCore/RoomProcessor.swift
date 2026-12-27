@@ -254,11 +254,15 @@ public struct RoomProcessor: Sendable {
             if let face {
                 // As alturas da grade partem do piso do RoomPlan.
                 let shift = floor - fitter.bottomY, from = max(bottom, 0.25) + 0.1 + shift, to = top - 0.1 + shift
-                let left = face.edge(near: a, rising: false, vertical: true, from, to), right = face.edge(near: b, rising: true, vertical: true, from, to)
+                // O caixilho fica rente à parede: a profundidade só abre no miolo, e a janela vai até onde o RoomPlan viu.
+                // ponytail: 5 cm fixos; caixilho mais fino que isso ainda sai pelo miolo.
+                func outer(_ edge: Double?, _ inward: Double) -> Double? { kind == .window && inward > 0.05 ? nil : edge }
+                let l = face.edge(near: a, rising: false, vertical: true, from, to), r = face.edge(near: b, rising: true, vertical: true, from, to)
+                let left = outer(l, (l ?? a) - a), right = outer(r, b - (r ?? b))
                 sides = left != nil && right != nil
                 (a, b) = (left ?? a, right ?? b)
-                let upper = face.edge(near: top + shift, rising: true, vertical: false, a + 0.1, b - 0.1).map { $0 - shift }
-                let lower = kind == .window ? face.edge(near: bottom + shift, rising: false, vertical: false, a + 0.1, b - 0.1).map { $0 - shift } : bottom
+                let upper = face.edge(near: top + shift, rising: true, vertical: false, a + 0.1, b - 0.1).map { $0 - shift }.flatMap { outer($0, top - $0) }
+                let lower = kind == .window ? face.edge(near: bottom + shift, rising: false, vertical: false, a + 0.1, b - 0.1).map { $0 - shift }.flatMap { outer($0, $0 - bottom) } : bottom
                 levels = upper != nil && lower != nil
                 (bottom, top) = (lower ?? bottom, upper ?? top)
             }

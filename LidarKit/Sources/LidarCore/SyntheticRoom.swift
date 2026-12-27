@@ -27,6 +27,8 @@ public struct SyntheticRoom: FrameSource {
     public var drift: [SIMD2<Double>] = []
     /// Erro de largura dos vãos entregues pelo RoomPlan simulado.
     public var openingError = 0.0
+    /// Caixilho rente à parede: o RoomPlan simulado o inclui na janela, e a profundidade só vê o miolo aberto.
+    public var windowFrame = 0.0
     /// Além da parede há outro cômodo: o raio que passa por um vão bate a esta distância. Vazio, não volta nada.
     public var beyond: Double?
     /// Vãos que existem, mas que o RoomPlan simulado não entrega.
@@ -56,7 +58,7 @@ public struct SyntheticRoom: FrameSource {
         }
         guard !hidesOpenings else { return SurfaceScan(surfaces: out) }
         opening(14, .door, wall: 0, center: 1.0 + openingError / 2, 0.8 + openingError, 2.1 + openingError, sill: 0)
-        opening(15, .window, wall: corners.count - 1, center: 1.7, 1.2 - openingError, 1.0, sill: 1.1)
+        opening(15, .window, wall: corners.count - 1, center: 1.7, 1.2 - openingError + 2 * windowFrame, 1.0 + 2 * windowFrame, sill: 1.1 - windowFrame)
         return SurfaceScan(surfaces: out)
     }
 
