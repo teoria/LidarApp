@@ -38,6 +38,7 @@ button, .botao { display: inline-block; min-height: 2.75rem; padding: .55rem 1.1
 .planta svg { display: block; width: 100%; min-width: 40rem; height: auto; max-height: 48rem; }
 .tabela { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+td span { white-space: nowrap; }
 caption { text-align: left; font-weight: 600; padding: .25rem 0; }
 th, td { text-align: left; padding: .4rem .9rem .4rem 0; border-bottom: 1px solid var(--linha); vertical-align: top; }
 @media print { body { background: #fff; } main { border: 0; margin: 0; } header, footer, .pular { display: none; } .planta { overflow: visible; border: 0; } .planta svg { min-width: 0; } }

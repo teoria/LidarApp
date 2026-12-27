@@ -19,6 +19,10 @@ if (comando === 'plano' && ['gratis', 'pago'].includes(valor)) {
   }
 } else if (comando === 'excluir' && valor === 'sim') {
   if (achou(banco.rodar('DELETE FROM contas WHERE email = ?', alvo))) { banco.limparRastros(); console.log('Conta excluída com tudo dela.') }
+} else if (comando === 'copia' && email) {
+  // Cópia inteira e coerente, com o servidor ligado. O arquivo de destino não pode existir.
+  banco.rodar('VACUUM INTO ?', email)
+  console.log('Cópia gravada.')
 } else if (comando === 'contas') {
   console.table(banco.todos(`SELECT plano, count(*) AS contas, (SELECT count(*) FROM projetos p JOIN contas d ON d.id = p.conta_id WHERE d.plano = c.plano) AS projetos FROM contas c GROUP BY plano`))
 } else {
@@ -26,6 +30,7 @@ if (comando === 'plano' && ['gratis', 'pago'].includes(valor)) {
   npm run admin -- plano <e-mail> pago|gratis
   npm run admin -- senha <e-mail>
   npm run admin -- excluir <e-mail> sim
+  npm run admin -- copia <arquivo novo>
   npm run admin -- contas`)
   process.exitCode = 2
 }
