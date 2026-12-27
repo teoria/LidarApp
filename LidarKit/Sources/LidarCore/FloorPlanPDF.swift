@@ -300,7 +300,9 @@ public struct FloorPlanPDF {
         } else {
             row("CÔMODO ABERTO: área não calculada", bold: true, color: deducedColor)
         }
-        row("Pé-direito: \(metres(room.ceilingHeight)) m", color: color(room.ceilingHeight.origin), gap: 10)
+        let plaster = room.hasPlasterCeiling == true
+        row("Pé-direito\(plaster ? " até o gesso" : ""): \(metres(room.ceilingHeight)) m", color: color(room.ceilingHeight.origin), gap: plaster ? 4 : 10)
+        if plaster { row(room.slabHeight.map { "Altura até a laje: \(metres($0)) m" } ?? "Altura até a laje não informada.", gap: 10) }
 
         if !tags.isEmpty {
             row("Vãos (largura x altura / peitoril)", bold: true)

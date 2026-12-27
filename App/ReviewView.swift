@@ -1,5 +1,6 @@
 import LidarCore
 import PDFKit
+import RoomPlan
 import SwiftUI
 
 /// Revisão obrigatória antes do PDF, com conferência por trena.
@@ -9,6 +10,7 @@ struct ReviewView: View {
     @Environment(Library.self) private var library
     @State private var pdf: SharedPDF?
     @State private var error: String?
+    @State private var continuing = false
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -25,9 +27,31 @@ struct ReviewView: View {
             }
             Section {
                 TextField("Nome", text: edit(\.name))
-                measure("Pé-direito", $room.ceilingHeight)
+                measure(plaster ? "Pé-direito até o gesso" : "Pé-direito", $room.ceilingHeight)
+                Toggle("Teto com gesso", isOn: Binding(get: { plaster }, set: { room.hasPlasterCeiling = $0 }))
+                if plaster {
+                    LabeledContent("Do gesso até a laje") {
+                        TextField("ex.: 0,15", value: Binding(get: { room.plasterDrop }, set: { v in
+                            if let v, !(0..<3).contains(v) { return }
+                            room.plasterDrop = v
+                        }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                            .accessibilityLabel("Distância do gesso até a laje, em metros")
+                    }
+                    if let slab = room.slabHeight { LabeledContent("Altura até a laje", value: "\(metres(slab)) m") }
+                }
                 if let area = room.area { LabeledContent("Área", value: "\(metres(area)) m²") }
-            } header: { Text("Cômodo") } footer: { Text("* deduzido, conferir em campo") }
+            } header: { Text("Cômodo") } footer: {
+                Text("* deduzido, conferir em campo." + (plaster ? " O LiDAR não atravessa o gesso: meça a distância até a laje por uma abertura, ou deixe em branco." : ""))
+            }
+
+            if canContinue {
+                Section {
+                    Button("Continuar gravação", systemImage: "camera.viewfinder") {
+                        endEditing()
+                        Task { try? await Task.sleep(for: .seconds(0.1)); library.upsert(room, in: projectID); continuing = true }
+                    }
+                } footer: { Text("Comece repassando duas paredes já escaneadas, com o canto entre elas, e siga para o que faltou. O que você já editou é mantido.") }
+            }
 
             Section {
                 ForEach($room.walls) { $wall in
@@ -66,7 +90,7 @@ struct ReviewView: View {
             if let q = Quantities(room) {
                 Section {
                     LabeledContent("Piso", value: "\(metres(q.floorArea)) m²")
-                    LabeledContent("Forro", value: "\(metres(q.ceilingArea)) m²")
+                    LabeledContent(plaster ? "Forro de gesso" : "Forro", value: "\(metres(q.ceilingArea)) m²")
                     LabeledContent("Paredes, sem os vãos", value: "\(metres(q.netWallArea)) m²")
                     LabeledContent("Rodapé", value: "\(metres(q.baseboard)) m")
                 } header: { Text("Quantitativos") } footer: { Text("O forro supõe teto plano.") }
@@ -112,9 +136,22 @@ struct ReviewView: View {
                 }.buttonStyle(.borderedProminent)
             }
         }
-        .onDisappear { library.upsert(room, in: projectID) }
+        .onDisappear {
+            // Depois de uma continuação, o que está no projeto é mais novo que esta tela.
+            if saved?.sessionID == room.sessionID { library.upsert(room, in: projectID) }
+        }
+        .fullScreenCover(isPresented: $continuing, onDismiss: { if let saved { room = saved } }) {
+            ScanView(projectID: projectID, roomName: room.name, continuing: room)
+        }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+    }
+
+    private var plaster: Bool { room.hasPlasterCeiling == true }
+    private var saved: Room? { library.project(projectID)?.floors[0].rooms.first { $0.id == room.id } }
+    private var canContinue: Bool {
+        guard RoomCaptureSession.isSupported, let id = room.sessionID else { return false }
+        return (try? RecordedSession(url: library.store.sessionURL(projectID, id)))?.canContinue == true
     }
 
     private func percent(_ v: Double?) -> String { v.map { "\(Int(($0 * 100).rounded()))%" } ?? "sem dado" }

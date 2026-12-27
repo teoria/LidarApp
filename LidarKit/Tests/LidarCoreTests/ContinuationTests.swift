@@ -1,0 +1,103 @@
+import Foundation
+import simd
+import Testing
+@testable import LidarCore
+
+private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 = matrix_identity_float4x4, in dir: URL,
+                    mark: SIMD3<Float>? = nil) async throws -> RecordedSession {
+    let recorder = try SessionRecorder(in: dir, manifest: .init(device: "t", systemVersion: "0", appVersion: "0"))
+    var scan = s.scan
+    let kept = Set(scan.surfaces.enumerated().filter { $1.kind == .wall && walls.contains($0) }.map(\.element.id))
+    scan.surfaces.removeAll { $0.kind == .wall ? !kept.contains($0.id) : !kept.contains($0.parentID!) }
+    // O segundo scan chega com outros identificadores, como no RoomPlan.
+    if m != matrix_identity_float4x4 {
+        let ids = Dictionary(uniqueKeysWithValues: scan.surfaces.map { ($0.id, UUID()) })
+        for i in scan.surfaces.indices {
+            scan.surfaces[i].id = ids[scan.surfaces[i].id]!
+            scan.surfaces[i].parentID = scan.surfaces[i].parentID.flatMap { ids[$0] }
+        }
+    }
+    try await recorder.write(scan.transformed(by: m))
+    for try await var frame in s.frames() {
+        frame.pose = m * frame.pose
+        try await recorder.record(frame)
+    }
+    try await recorder.write(Data([1]), to: "worldmap")
+    try await recorder.close()
+    if let mark {
+        let p = m * SIMD4(mark, 1)
+        let line = try JSON.encoder.encode(ElectricalMark(kind: .outlet, position: SIMD3(p.x, p.y, p.z), source: .user))
+        try (line + Data("\n".utf8)).write(to: recorder.url.appending(path: "marks.jsonl"))
+    }
+    return try RecordedSession(url: recorder.url)
+}
+
+@Test func secondRecordingCompletesRoomAndKeepsEdits() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var s = SyntheticRoom()
+    s.noise = 0.005
+    s.positions = [SIMD2(1.3, 1.0)]
+    let first = try await record(s, walls: [0, 1, 5], in: dir)
+    var old = try await first.process(name: "Sala")
+    #expect(!old.isClosed)
+    #expect(first.canContinue)
+    old.name = "Sala de estar"
+    old.hasPlasterCeiling = true
+    old.plasterDrop = 0.15
+    old.walls[0].tapeLength = 4.21
+    let door = old.openings.firstIndex { $0.kind == .door }!
+    old.openings[door].kind = .opening
+    old.openings[door].width = Measure(0.9, .manual)
+    old.openings.removeAll { $0.kind == .window }
+    old.electricalPoints = [ElectricalPoint(kind: .lightSwitch, wallID: old.walls[0].id, along: 1.7, height: Measure(1.1, .manual), status: .confirmed)]
+    let place = old.electricalPoints[0].position(in: old)!
+
+    s.positions = [SIMD2(3.2, 0.9), SIMD2(1.3, 2.5)]
+    let drift = GravityTransform(yaw: 0.017, translation: SIMD3(0.04, -0.03, 0.02))
+    let second = try await record(s, walls: [1, 2, 3, 4], moved: drift.world, in: dir, mark: SIMD3(4.2, -1.1, -1.0))
+    let (session, room) = try await first.completed(by: second, room: old)
+
+    #expect(room.isClosed, "\(room.warnings)")
+    #expect(abs((room.area?.value ?? 0) - 11.72) < 0.15)
+    #expect(room.walls.count == 6)
+    #expect(room.id == old.id && room.name == "Sala de estar" && room.sessionID == session.manifest.id)
+    #expect(room.walls.first { $0.id == old.walls[0].id }?.tapeLength == 4.21)
+    #expect(room.openings.count == 1 && room.openings[0].kind == .opening && room.openings[0].width == Measure(0.9, .manual))
+    #expect(abs(room.slabHeight!.value - 2.85) < 0.02)
+    #expect(room.electricalPoints.map(\.kind) == [.lightSwitch, .outlet])
+    #expect(simd_distance(room.electricalPoints[0].position(in: room)!, place) < 0.02)
+    #expect(!room.warnings.contains { $0.contains("Emenda") }, "\(room.warnings)")
+    #expect(try session.frameCount() == 90)
+    #expect(session.canContinue)
+    // As originais seguem inteiras até quem chamou salvar.
+    #expect(try first.frameCount() == 30 && second.frameCount() == 60)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).allSatisfy { $0.hasSuffix(".lidarsession") })
+}
+
+@Test func ceilingAboveMouldingIsFound() async throws {
+    let s = SyntheticRoom()
+    var scan = s.scan
+    // O RoomPlan termina as paredes na moldura, 20 cm abaixo do teto.
+    for i in scan.surfaces.indices where scan.surfaces[i].kind == .wall {
+        scan.surfaces[i].height -= 0.2
+        scan.surfaces[i].center.y -= 0.1
+    }
+    let room = try await RoomProcessor().process(scan, frames: s, name: "Sala")
+    #expect(abs(room.ceilingHeight.value - 2.7) < 0.01 && room.ceilingHeight.origin == .measured)
+}
+
+@Test func plasterCeilingShowsBothHeights() async throws {
+    let s = SyntheticRoom()
+    var room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    #expect(room.slabHeight == nil)
+    room.hasPlasterCeiling = true
+    #expect(room.slabHeight == nil)
+    room.plasterDrop = 0.15
+    #expect(Quantities.csv([room]).contains("Forro de gesso"))
+    // Projeto gravado antes desta versão não tem os campos.
+    var json = try JSONSerialization.jsonObject(with: JSON.encoder.encode(room)) as! [String: Any]
+    json["hasPlasterCeiling"] = nil
+    json["plasterDrop"] = nil
+    #expect(try JSON.decoder.decode(Room.self, from: JSONSerialization.data(withJSONObject: json)).slabHeight == nil)
+}

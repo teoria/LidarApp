@@ -51,7 +51,7 @@ public struct Quantities: Codable, Sendable {
                 lines.append("\(name);Cômodo aberto, sem quantitativos;;;")
                 continue
             }
-            for (item, m, unit) in [("Piso", q.floorArea, "m²"), ("Forro", q.ceilingArea, "m²"), ("Parede bruta", q.grossWallArea, "m²"),
+            for (item, m, unit) in [("Piso", q.floorArea, "m²"), (room.hasPlasterCeiling == true ? "Forro de gesso" : "Forro", q.ceilingArea, "m²"), ("Parede bruta", q.grossWallArea, "m²"),
                                     ("Parede líquida", q.netWallArea, "m²"), ("Rodapé", q.baseboard, "m")] {
                 lines.append("\(name);\(item);\(metres(m.value));\(unit);\(m.origin.rawValue)")
             }

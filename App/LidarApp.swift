@@ -60,12 +60,26 @@ final class Library {
         catch { self.error = "As medidas de trena não foram gravadas na sessão: \(error.localizedDescription)" }
     }
 
-    /// Processa a gravação e guarda o cômodo. Serve ao fim do scan e à recuperação.
+    /// Processa a gravação e guarda o cômodo. Serve ao fim do scan, à continuação e à recuperação.
     func process(_ session: RecordedSession, name: String, in projectID: UUID) async throws -> Room {
+        // Gravação que completa um cômodo: junta com a dele, em vez de criar outro.
+        if let old = session.manifest.continues.flatMap({ id in project(projectID)?.floors[0].rooms.first { $0.id == id } }),
+           let base = old.sessionID.flatMap({ try? RecordedSession(url: store.sessionURL(projectID, $0)) }) {
+            let (merged, room) = try await Task.detached(priority: .userInitiated) { try await base.completed(by: session, room: old) }.value
+            upsert(room, in: projectID)
+            guard project(projectID)?.floors[0].rooms.contains(where: { $0.sessionID == merged.manifest.id }) == true else { return room }
+            // Tudo o que havia nas duas está na gravação juntada, e o projeto já aponta para ela.
+            for old in [base, session] { try? FileManager.default.removeItem(at: old.url) }
+            return try await finish(merged, room, in: projectID)
+        }
         let room = try await Task.detached(priority: .userInitiated) {
             try await session.process(name: name)
         }.value
         upsert(room, in: projectID)
+        return try await finish(session, room, in: projectID)
+    }
+
+    private func finish(_ session: RecordedSession, _ room: Room, in projectID: UUID) async throws -> Room {
         // As fotos saem dos quadros brutos, então vêm antes de apagá-los. Sem elas o levantamento continua válido.
         do { try await Task.detached(priority: .userInitiated) { try await session.writeWallPhotos(of: room) }.value }
         catch { self.error = "As fotos das paredes não foram montadas: \(error.localizedDescription)" }

@@ -21,7 +21,7 @@ public struct RoomProcessor: Sendable {
             WallFitter(wall, openings: openings.filter { $0.wall == i }.map(\.surface),
                        floorY: floorY, ceilingY: ceilingY, parameters)
         }
-        var floorPeak = Peak(around: floorY), ceilingPeak = Peak(around: ceilingY)
+        var floorPeak = Peak(from: floorY - 0.15, to: floorY + 0.15), ceilingPeak = Peak(from: ceilingY - 0.5, to: ceilingY + 0.6)  // a parede do RoomPlan às vezes para na moldura
         let centers = walls.map { plan($0.center) }, reach = walls.map { Double($0.width / 2) }
         let low = zip(centers, reach).reduce(SIMD2(repeating: .infinity)) { simd_min($0, $1.0 - $1.1) }
         let high = zip(centers, reach).reduce(SIMD2(repeating: -.infinity)) { simd_max($0, $1.0 + $1.1) }
@@ -345,11 +345,14 @@ func contains(_ polygon: [SIMD2<Double>], _ p: SIMD2<Double>) -> Bool {
     return inside
 }
 
-/// Altura mais frequente em torno de um valor esperado (piso ou teto).
+/// Altura mais frequente numa faixa (piso ou teto).
 struct Peak {
     private let base: Double
-    private var counts = [Int32](repeating: 0, count: Int((0.30 / binSize).rounded()))
-    init(around y: Double) { base = y - 0.15 }
+    private var counts: [Int32]
+    init(from low: Double, to high: Double) {
+        base = low
+        counts = Array(repeating: 0, count: Int(((high - low) / binSize).rounded()))
+    }
     mutating func add(_ y: Double) {
         let i = Int(((y - base) / binSize).rounded(.down))
         if counts.indices.contains(i) { counts[i] += 1 }

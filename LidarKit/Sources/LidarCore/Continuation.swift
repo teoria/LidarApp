@@ -1,0 +1,252 @@
+import Foundation
+import simd
+
+// Continuação de um cômodo: uma segunda gravação, feita no mesmo sistema de coordenadas, completa a primeira.
+
+extension GravityTransform {
+    /// O mesmo movimento no mundo do ARKit, com Y para cima.
+    var world: simd_float4x4 {
+        let c = Float(cos(yaw)), s = Float(sin(yaw))
+        return simd_float4x4(columns: (SIMD4(c, 0, -s, 0), SIMD4(0, 1, 0, 0), SIMD4(s, 0, c, 0),
+                                       SIMD4(Float(translation.x), Float(translation.z), -Float(translation.y), 1)))
+    }
+}
+
+extension SurfaceScan {
+    func transformed(by m: simd_float4x4) -> SurfaceScan {
+        SurfaceScan(surfaces: surfaces.map { s in
+            var s = s
+            let c = m * SIMD4(s.center, 1), x = m * SIMD4(s.xAxis, 0)
+            s.center = SIMD3(c.x, c.y, c.z)
+            s.xAxis = SIMD3(x.x, x.y, x.z)
+            return s
+        })
+    }
+
+    /// Soma outro scan nas mesmas coordenadas. O que já existia mantém o identificador, que liga às edições do usuário.
+    /// Os trechos da mesma parede viram um só, do começo do primeiro ao fim do último.
+    // ponytail: a união só cresce; uma parede que o primeiro scan esticou demais não encolhe. Se acontecer, comparar com a cobertura.
+    public func merged(with other: SurfaceScan) -> SurfaceScan {
+        var walls = surfaces.filter { $0.kind == .wall }, openings = surfaces.filter { $0.kind != .wall }
+        var host: [UUID: UUID] = [:]  // parede absorvida -> parede que ficou
+        for new in other.surfaces where new.kind == .wall {
+            var grown = new
+            for old in walls where old.isSameWall(as: grown) {
+                walls.removeAll { $0.id == old.id }
+                host[grown.id] = old.id
+                grown = old.union(grown)
+            }
+            walls.append(grown)
+        }
+        func final(_ id: UUID?) -> UUID? {
+            var id = id, seen = Set<UUID>()  // identificador repetido nos dois scans não pode virar laço
+            while let current = id, let next = host[current], seen.insert(current).inserted { id = next }
+            return id
+        }
+        for new in other.surfaces where new.kind != .wall {
+            let known = openings.contains { old in
+                simd_distance(plan(old.center), plan(new.center)) < Double(max(old.width, new.width)) / 2
+                    && abs(simd_dot(simd_normalize(plan(old.xAxis)), simd_normalize(plan(new.xAxis)))) > 0.9
+            }
+            if !known { openings.append(new) }
+        }
+        for i in openings.indices { openings[i].parentID = final(openings[i].parentID) }
+        return SurfaceScan(surfaces: walls + openings)
+    }
+}
+
+extension SurfaceScan.Surface {
+    private var direction: SIMD2<Double> { simd_normalize(plan(xAxis)) }
+
+    /// Mesma direção, mesmo plano, e trechos que se tocam. 12 cm separa as duas faces de uma parede comum.
+    fileprivate func isSameWall(as o: Self) -> Bool {
+        let d = direction, v = plan(o.center) - plan(center)
+        guard !isCurved, !o.isCurved, abs(simd_dot(d, o.direction)) > 0.985, abs(d.x * v.y - d.y * v.x) < 0.12 else { return false }
+        return abs(simd_dot(v, d)) - Double(width + o.width) / 2 < 0.3
+    }
+
+    /// Na reta e com o identificador desta.
+    fileprivate func union(_ o: Self) -> Self {
+        let d = direction, s = simd_dot(plan(o.center) - plan(center), d)
+        let low = min(-Double(width) / 2, s - Double(o.width) / 2), high = max(Double(width) / 2, s + Double(o.width) / 2)
+        let bottom = min(center.y - height / 2, o.center.y - o.height / 2), top = max(center.y + height / 2, o.center.y + o.height / 2)
+        let c = plan(center) + d * ((low + high) / 2)
+        var out = self
+        out.center = SIMD3(Float(c.x), (bottom + top) / 2, -Float(c.y))
+        out.width = Float(high - low)
+        out.height = top - bottom
+        return out
+    }
+}
+
+extension Room {
+    /// Passa para este cômodo, refeito a partir da gravação completa, o que o usuário editou em `old`.
+    func keepingEdits(of old: Room) -> Room {
+        var room = self
+        room.id = old.id
+        room.name = old.name
+        room.hasPlasterCeiling = old.hasPlasterCeiling
+        room.plasterDrop = old.plasterDrop
+        if old.ceilingHeight.origin == .manual { room.ceilingHeight = old.ceilingHeight }
+        for i in room.walls.indices { room.walls[i].tapeLength = old.walls.first { $0.id == walls[i].id }?.tapeLength }
+        for i in room.openings.indices {
+            guard let before = old.openings.first(where: { $0.id == openings[i].id }) else { continue }
+            room.openings[i].kind = before.kind
+            for part in [\Opening.width, \.height, \.sill] where before[keyPath: part].origin == .manual { room.openings[i][keyPath: part] = before[keyPath: part] }
+        }
+        // A parede pode ter crescido ou invertido o sentido: o ponto volta pela posição, e não pela distância ao canto.
+        let kept = old.electricalPoints.map { point -> ElectricalPoint in
+            guard let p = point.position(in: old), point.wallID != nil else { return point }
+            let nearest = walls.min { $0.distance(to: p) < $1.distance(to: p) }
+            guard let wall = walls.first(where: { $0.id == point.wallID }) ?? nearest else { return point }
+            var point = point
+            point.wallID = wall.id
+            point.along = min(max(simd_dot(p - wall.start, wall.direction), 0), wall.length.value)
+            return point
+        }
+        let added = electricalPoints.filter { new in
+            guard let p = new.position(in: self) else { return true }
+            return !kept.contains { k in
+                k.kind == new.kind && abs(k.height.value - new.height.value) < 0.1 && k.position(in: room).map { simd_distance($0, p) < 0.1 } == true
+            }
+        }
+        room.electricalPoints = kept + added
+        return room
+    }
+}
+
+extension Wall {
+    fileprivate func distance(to p: SIMD2<Double>) -> Double {
+        simd_distance(p, start + direction * min(max(simd_dot(p - start, direction), 0), length.value))
+    }
+}
+
+extension RecordedSession {
+    /// Há mapa para o aparelho se localizar e quadros para medir de novo.
+    public var canContinue: Bool {
+        FileManager.default.fileExists(atPath: url.appending(path: "worldmap").path) && ((try? frameCount()) ?? 0) > 0
+    }
+
+    /// Trechos de superfície vistos pela profundidade, de até 150 quadros.
+    func surfels() async throws -> [Surfel] {
+        let step = max(1, try frameCount() / 150)
+        var chunks: [MeshChunk] = [], i = 0
+        for try await frame in frames() {
+            defer { i += 1 }
+            if i % step == 0, let chunk = frame.surface() { chunks.append(chunk) }
+        }
+        return Surfel.sample(chunks, cell: 0.10)
+    }
+
+    /// Junta a este cômodo a gravação que o completa. As duas originais ficam intactas: quem chama apaga depois de salvar.
+    public func completed(by addition: RecordedSession, room old: Room) async throws -> (session: RecordedSession, room: Room) {
+        // O ARKit já se localizou no mapa antigo. O ajuste tira os centímetros que sobram.
+        var correction = GravityTransform(), warning: String?
+        do {
+            var aligner = ScanAligner()
+            // Em scans reais: com metade em comum o ajuste erra até 1 cm; abaixo de 35%, de 3 a 8 cm, pior que a localização do ARKit.
+            aligner.minOverlap = 0.4
+            correction = try await aligner.align(addition.surfels(), to: surfels()).transform
+        } catch let error as ScanAligner.Failure {
+            warning = "Emenda entre as gravações não conferida; pode haver alguns centímetros de desvio. \(error.localizedDescription)"
+        }
+        let merged = try write(addition, moved: correction.world, keeping: Set(old.openings.map(\.id)))
+        var room = try await RoomProcessor().process(merged.surfaces(), frames: merged, name: old.name, sessionID: merged.manifest.id)
+        let known = Set(try marks().map(\.id)), located = ElectricalLocator().locate(try merged.marks().filter { !known.contains($0.id) }, in: room)
+        room.electricalPoints = located.points
+        if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
+        if let warning { room.warnings.append(warning) }
+        return (merged, room.keepingEdits(of: old))
+    }
+
+    /// Monta a gravação completa numa pasta provisória e só no fim lhe dá o nome: uma queda não deixa sessão pela metade.
+    private func write(_ addition: RecordedSession, moved m: simd_float4x4, keeping openings: Set<UUID>) throws -> RecordedSession {
+        let fm = FileManager.default
+        var manifest = manifest
+        manifest.id = UUID()
+        manifest.policy = addition.manifest.policy
+        let folder = url.deletingLastPathComponent(), target = folder.appending(path: "\(manifest.id.uuidString).lidarsession", directoryHint: .isDirectory)
+        let draft = folder.appending(path: "\(manifest.id.uuidString).parcial", directoryHint: .isDirectory)
+        do {
+            try fm.copyItem(at: url, to: draft)  // no APFS é um clone, não ocupa espaço
+            func path(_ name: String) -> URL { draft.appending(path: name) }
+            try? fm.removeItem(at: path("walls"))  // as fotos são refeitas
+            try JSON.encoder.encode(manifest).write(to: path("manifest.json"))
+
+            var lines = try poseLines(), marks = try marks()
+            let first = (lines.map(\.index).max() ?? -1) + 1
+            for var line in try addition.poseLines() {
+                guard line.pose.count == 16 else { throw StoreError.corruptFrame(line.index) }
+                let source = line.index
+                line.index += first
+                let pose = m * simd_float4x4(columns: (SIMD4(line.pose[0..<4]), SIMD4(line.pose[4..<8]), SIMD4(line.pose[8..<12]), SIMD4(line.pose[12..<16])))
+                line.pose = (0..<4).flatMap { c in (0..<4).map { pose[c][$0] } }
+                for (ext, present) in [("depth", line.depthSize != nil), ("conf", line.depthSize != nil), ("jpg", line.hasImage)] where present {
+                    let to = frameURL(draft, line.index, ext)
+                    try? fm.removeItem(at: to)  // quadro que uma queda deixou sem linha
+                    try fm.copyItem(at: frameURL(addition.url, source, ext), to: to)
+                }
+                lines.append(line)
+            }
+            for var mark in try addition.marks() {
+                let p = m * SIMD4(mark.position, 1)
+                mark.position = SIMD3(p.x, p.y, p.z)
+                if let photo = mark.photo { try? fm.copyItem(at: addition.url.appending(path: photo), to: path(photo)) }
+                marks.append(mark)
+            }
+            func jsonl(_ items: [some Encodable]) throws -> Data { try items.reduce(into: Data()) { $0 += try JSON.encoder.encode($1) + Data("\n".utf8) } }
+            try jsonl(lines).write(to: path("poses.jsonl"))
+            try jsonl(marks).write(to: path("marks.jsonl"))
+            for var chunk in try addition.mesh() {
+                chunk.transform = m * chunk.transform
+                try chunk.encoded().write(to: path("mesh/\(chunk.id.uuidString).mesh"))
+            }
+
+            var before = try surfaces()
+            before.surfaces.removeAll { $0.kind != .wall && !openings.contains($0.id) }  // vão que o usuário apagou não volta
+            try JSON.encoder.encode(before.merged(with: addition.surfaces().transformed(by: m))).write(to: path("surfaces.json"))
+            for (name, new) in [("worldmap", "worldmap"), ("roomplan.json", "roomplan-\(addition.manifest.id.uuidString).json"),
+                                ("events.jsonl", "events-\(addition.manifest.id.uuidString).jsonl")] {
+                let from = addition.url.appending(path: name)
+                guard fm.fileExists(atPath: from.path) else { continue }
+                try? fm.removeItem(at: path(new))
+                try fm.copyItem(at: from, to: path(new))
+            }
+            try fm.moveItem(at: draft, to: target)
+        } catch {
+            try? fm.removeItem(at: draft)
+            throw error
+        }
+        return try RecordedSession(url: target)
+    }
+}
+
+extension Frame {
+    /// Superfície vista neste quadro, em triângulos no mundo. Não liga pontos com salto de profundidade.
+    func surface(step: Int = 8) -> MeshChunk? {
+        guard let depth, tracking == .normal else { return nil }
+        let sx = Float(depth.width) / Float(imageSize.x), sy = Float(depth.height) / Float(imageSize.y)
+        let columns = depth.width / step, rows = depth.height / step
+        var vertices: [Float] = [], range: [Float] = [], indices: [UInt32] = []
+        for r in 0..<rows {
+            for c in 0..<columns {
+                let u = c * step, v = r * step, i = v * depth.width + u, d = depth.values[i]
+                let good = depth.confidence[i] >= 2 && d > 0.3 && d < 4
+                range.append(good ? d : .nan)
+                vertices += good ? [(Float(u) + 0.5 - intrinsics[2][0] * sx) / (intrinsics[0][0] * sx) * d,
+                                    -(Float(v) + 0.5 - intrinsics[2][1] * sy) / (intrinsics[1][1] * sy) * d, -d] : [0, 0, 0]
+            }
+        }
+        for r in 0..<max(0, rows - 1) {
+            for c in 0..<max(0, columns - 1) {
+                let a = r * columns + c, b = a + 1, e = a + columns, f = e + 1
+                for t in [[a, e, b], [b, e, f]] {
+                    let d = t.map { range[$0] }
+                    // Comparação com NaN é falsa, e descarta o triângulo.
+                    if d.max()! - d.min()! < 0.15 * d.min()!, d.allSatisfy(\.isFinite) { indices += t.map(UInt32.init) }
+                }
+            }
+        }
+        return indices.isEmpty ? nil : MeshChunk(id: UUID(), transform: pose, vertices: vertices, indices: indices, classes: [])
+    }
+}

@@ -20,6 +20,8 @@ public struct SessionManifest: Codable, Sendable {
     public var appVersion: String
     public var createdAt = Date()
     public var policy: RecordingPolicy
+    /// Cômodo que esta gravação completa. Vazio num scan novo.
+    public var continues: Room.ID?
     public init(device: String, systemVersion: String, appVersion: String, policy: RecordingPolicy = .init()) {
         self.device = device
         self.systemVersion = systemVersion
@@ -180,7 +182,7 @@ public actor SessionRecorder {
     }
 }
 
-private func frameURL(_ session: URL, _ index: Int, _ ext: String) -> URL {
+func frameURL(_ session: URL, _ index: Int, _ ext: String) -> URL {
     session.appending(path: "frames/\(String(format: "%06d", index)).\(ext)")
 }
 

@@ -41,7 +41,12 @@ public struct Room: Codable, Sendable, Identifiable {
     public var sessionID: UUID?
     public var walls: [Wall]
     public var openings: [Opening]
+    /// Do piso até a superfície que se vê: a laje ou, com forro, o gesso.
     public var ceilingHeight: Measure
+    /// Marcado pelo usuário. O LiDAR não atravessa o gesso, então a laje não é medida.
+    public var hasPlasterCeiling: Bool?
+    /// Distância do gesso até a laje, digitada.
+    public var plasterDrop: Double?
     /// As paredes formam um polígono fechado. Sem isso não há área.
     public var isClosed: Bool
     public var warnings: [String] = []
@@ -62,6 +67,12 @@ public struct Room: Codable, Sendable, Identifiable {
         self.ceilingHeight = ceilingHeight
         self.isClosed = isClosed
         self.warnings = warnings
+    }
+
+    /// Do piso até a laje, quando o rebaixo do gesso foi informado.
+    public var slabHeight: Measure? {
+        guard hasPlasterCeiling == true, let plasterDrop else { return nil }
+        return Measure(ceilingHeight.value + plasterDrop, .manual)
     }
 
     /// Paredes que formam o contorno, em ordem anti-horária.

@@ -1,3 +1,4 @@
+import ARKit
 import LidarCore
 import RoomPlan
 import SwiftUI
@@ -5,6 +6,7 @@ import SwiftUI
 struct ScanView: View {
     let projectID: UUID
     let roomName: String
+    var continuing: Room?
     @Environment(Library.self) private var library
     @State private var controller: ScanController?
 
@@ -15,7 +17,7 @@ struct ScanView: View {
         }
         .task {
             guard controller == nil else { return }
-            let c = ScanController(library: library, projectID: projectID, roomName: roomName)
+            let c = ScanController(library: library, projectID: projectID, roomName: roomName, continuing: continuing)
             controller = c
             await c.start()
         }
@@ -34,12 +36,15 @@ private struct ScanContent: View {
         switch controller.phase {
         // A vista de captura precisa estar na tela antes de a sessão começar.
         case .starting, .scanning: scanning
+        case .locating: locating
         case .finishing: ProgressView("Medindo as paredes…").tint(.white).foregroundStyle(.white)
         case .cameraDenied:
             message("O app precisa da câmera para escanear.", "camera.fill") {
                 Button("Abrir Ajustes") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
             }
         case .failed(let text): message(text, "exclamationmark.triangle") { EmptyView() }
+        case .done where controller.continuing != nil:
+            Color.clear.onAppear { dismiss() }  // volta para a revisão que abriu este scan
         case .done(let id):
             if let room = library.project(projectID)?.floors[0].rooms.first(where: { $0.id == id }) {
                 NavigationStack {
@@ -47,6 +52,20 @@ private struct ScanContent: View {
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fechar") { dismiss() } } }
                 }
             } else { message("O cômodo não foi salvo. Recupere o scan na tela do projeto.", "exclamationmark.triangle") { EmptyView() } }
+        }
+    }
+
+    private var locating: some View {
+        ZStack {
+            CameraPreview(session: controller.arSession).ignoresSafeArea()
+            VStack {
+                Text(controller.hint ?? "Procurando o cômodo…").font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
+                    .accessibilityAddTraits(.updatesFrequently)
+                Spacer()
+                Button("Sair") { controller.abandon(); dismiss() }.buttonStyle(.bordered).controlSize(.large)
+                    .padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
+            }
+            .padding()
         }
     }
 
@@ -131,6 +150,19 @@ private struct Minimap: View {
         .accessibilityElement()
         .accessibilityLabel(walls.isEmpty ? "Minimapa vazio" : "\(walls.count) paredes, " + (openEnds.isEmpty ? "cômodo fechado" : "\(openEnds.count) pontas abertas"))
     }
+}
+
+/// Só a câmera, enquanto o RoomPlan ainda não começou.
+private struct CameraPreview: UIViewRepresentable {
+    let session: ARSession
+    func makeUIView(context: Context) -> ARSCNView {
+        let view = ARSCNView()
+        view.session = session
+        return view
+    }
+    func updateUIView(_ view: ARSCNView, context: Context) {}
+    /// A vista pausa a sessão que tem ao sair. A do scan precisa continuar.
+    static func dismantleUIView(_ view: ARSCNView, coordinator: ()) { view.session = ARSession() }
 }
 
 private struct CaptureView: UIViewRepresentable {

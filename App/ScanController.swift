@@ -7,7 +7,7 @@ import SwiftUI
 /// Conduz um scan: RoomPlan na tela, gravação em disco e, no fim, o processamento.
 @MainActor @Observable
 final class ScanController: NSObject {
-    enum Phase: Equatable { case starting, scanning, finishing, done(Room.ID), failed(String), cameraDenied }
+    enum Phase: Equatable { case starting, locating, scanning, finishing, done(Room.ID), failed(String), cameraDenied }
 
     private(set) var phase = Phase.starting
     private(set) var hint: String?
@@ -18,11 +18,16 @@ final class ScanController: NSObject {
     /// Resposta curta à última marcação.
     private(set) var markNotice: String?
 
-    @ObservationIgnored private let arSession = ARSession()
+    @ObservationIgnored let arSession = ARSession()
     @ObservationIgnored private(set) lazy var view = RoomCaptureView(frame: .zero, arSession: arSession)
     @ObservationIgnored private let library: Library
     @ObservationIgnored private let projectID: UUID
     @ObservationIgnored private let roomName: String
+    /// Cômodo já feito que este scan completa.
+    @ObservationIgnored let continuing: Room?
+    @ObservationIgnored private var known = SurfaceScan(surfaces: [])
+    /// Posição da câmera logo antes de o RoomPlan assumir a sessão.
+    @ObservationIgnored private var located: SIMD3<Float>?
     @ObservationIgnored private let policy = RecordingPolicy()
     @ObservationIgnored private var recorder: SessionRecorder?
     @ObservationIgnored private var source: ARFrameSource?
@@ -32,10 +37,11 @@ final class ScanController: NSObject {
     @ObservationIgnored private var meshSizes: [UUID: Int] = [:]
     @ObservationIgnored private var recordingError: Error?
 
-    init(library: Library, projectID: UUID, roomName: String) {
+    init(library: Library, projectID: UUID, roomName: String, continuing: Room? = nil) {
         self.library = library
         self.projectID = projectID
         self.roomName = roomName
+        self.continuing = continuing
     }
 
     func start() async {
@@ -43,9 +49,14 @@ final class ScanController: NSObject {
         guard await AVCaptureDevice.requestAccess(for: .video) else { phase = .cameraDenied; return }
         do {
             let info = Bundle.main.infoDictionary
-            let recorder = try SessionRecorder(in: library.store.sessionsURL(projectID), manifest: SessionManifest(
+            var manifest = SessionManifest(
                 device: Self.model, systemVersion: UIDevice.current.systemVersion,
-                appVersion: info?["CFBundleShortVersionString"] as? String ?? "?", policy: policy))
+                appVersion: info?["CFBundleShortVersionString"] as? String ?? "?", policy: policy)
+            manifest.continues = continuing?.id
+            if let continuing {
+                guard try await locate(in: continuing) else { return }
+            }
+            let recorder = try SessionRecorder(in: library.store.sessionsURL(projectID), manifest: manifest)
             self.recorder = recorder
             view.captureSession.delegate = self
             var configuration = RoomCaptureSession.Configuration()
@@ -55,6 +66,37 @@ final class ScanController: NSObject {
             phase = .scanning
             await recorder.event("inicio", roomName)
         } catch { phase = .failed("Não foi possível começar a gravação: \(error.localizedDescription)") }
+    }
+
+    /// Carrega o mapa da gravação anterior e espera o aparelho se reconhecer nele. Só assim as duas usam as mesmas coordenadas.
+    /// Falso quando o usuário saiu.
+    private func locate(in room: Room) async throws -> Bool {
+        guard let id = room.sessionID else { throw StoreError.missingSurfaces }
+        let session = try RecordedSession(url: library.store.sessionURL(projectID, id))
+        known = try session.surfaces()
+        sketch = RoomProcessor().sketch(known)
+        let data = try Data(contentsOf: session.url.appending(path: "worldmap"))
+        guard let map = try NSKeyedUnarchiver.unarchivedObject(ofClass: ARWorldMap.self, from: data) else { throw CocoaError(.fileReadCorruptFile) }
+        let configuration = ARWorldTrackingConfiguration()
+        configuration.initialWorldMap = map
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) { configuration.frameSemantics.insert(.sceneDepth) }
+        phase = .locating
+        UIApplication.shared.isIdleTimerDisabled = true
+        arSession.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+        let start = Date()
+        while phase == .locating {
+            try await Task.sleep(for: .seconds(0.2))
+            // O primeiro segundo pode vir como normal antes de a relocalização começar.
+            if Date().timeIntervalSince(start) > 1, let camera = arSession.currentFrame?.camera, case .normal = camera.trackingState {
+                located = SIMD3(camera.transform.columns.3.x, camera.transform.columns.3.y, camera.transform.columns.3.z)
+                hint = nil
+                return true
+            }
+            hint = Date().timeIntervalSince(start) < 25
+                ? "Aponte para uma parte do cômodo que já foi escaneada e ande devagar."
+                : "Ainda não reconheci o lugar. Vá para onde o primeiro scan começou, com a mesma luz."
+        }
+        return false
     }
 
     func finish() async {
@@ -71,6 +113,12 @@ final class ScanController: NSObject {
 
     /// Sai sem processar. A gravação fica em disco e aparece como recuperável.
     func abandon() {
+        if phase == .locating {
+            phase = .finishing
+            arSession.pause()
+            UIApplication.shared.isIdleTimerDisabled = false
+            return
+        }
         guard phase == .scanning || phase == .starting else { return }
         view.captureSession.delegate = nil
         view.captureSession.stop()
@@ -111,7 +159,20 @@ final class ScanController: NSObject {
                 }
                 arSession.run(wanted)  // sem opções de reinício: mantém o rastreamento e as âncoras
             }
-        } else { await recorder.event("configuracao", "desconhecida") }
+        } else { await recorder.event("configuracao", arSession.configuration.map { "\(type(of: $0))" } ?? "vazia") }
+        if let located, let now = arSession.currentFrame?.camera.transform.columns.3 {
+            let jump = simd_distance(located, SIMD3(now.x, now.y, now.z))
+            await recorder.event("origem", "salto=\(jump)")
+            // Se o RoomPlan zerasse a origem, as duas gravações não se encaixariam.
+            if jump > 1.5 {
+                view.captureSession.delegate = nil
+                view.captureSession.stop()
+                UIApplication.shared.isIdleTimerDisabled = false
+                try? await recorder.close()
+                phase = .failed("O aparelho perdeu a posição em relação ao primeiro scan. Tente continuar de novo. O cômodo não foi alterado.")
+                return
+            }
+        }
 
         let source = ARFrameSource(session: arSession, framesPerSecond: policy.framesPerSecond)
         self.source = source
@@ -230,7 +291,7 @@ extension ScanController: RoomCaptureSessionDelegate {
             guard phase == .scanning, Date().timeIntervalSince(lastSurfaces) > 2 else { return }
             lastSurfaces = Date()
             let scan = SurfaceScan(room)
-            sketch = RoomProcessor().sketch(scan)
+            sketch = RoomProcessor().sketch(known.merged(with: scan))
             try? await recorder?.write(scan)
         }
     }
