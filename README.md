@@ -4,12 +4,16 @@ Levantamento de interiores com LiDAR. Do scan à planta cotada: cômodos, andare
 
 - `App/`: telas e captura (RoomPlan e ARKit).
 - `LidarKit/`: modelo, gravação, geometria e PDF. Não depende do ARKit e roda no Mac.
+- `servidor/`: site em Node.js com contas, exportação e link para o cliente. Veja [servidor/README.md](servidor/README.md).
+
+Como usar o app, boas práticas e como refazer uma parte: [docs/guia-de-uso.md](docs/guia-de-uso.md). O porquê de cada escolha: [docs/decisoes.md](docs/decisoes.md).
 
 ## No Mac, sem aparelho
 
 ```sh
 scripts/test.sh        # testes do pacote
 scripts/typecheck.sh   # confere os tipos do app sem Xcode
+scripts/testar_envio.sh  # envia um projeto do app para o servidor, os dois no Mac
 scripts/simulador.sh   # compila, instala e abre no Simulador
 TIME=<time Apple> scripts/iphone.sh <UDID>   # compila, assina e instala no iPhone ligado ao Mac
 ```
