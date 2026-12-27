@@ -45,6 +45,12 @@ final class ScanController: NSObject {
     @ObservationIgnored private var lastSurfaces = Date.distantPast
     @ObservationIgnored private var meshSizes: [UUID: Int] = [:]
     @ObservationIgnored private var recordingError: Error?
+    @ObservationIgnored private var startedAt: SIMD3<Float>?
+    /// Longe de onde o scan começou. Ver de novo as primeiras paredes é o que deixa o app desfazer a deriva do aparelho.
+    var isFarFromStart: Bool {
+        guard continuing == nil, frameCount > 100, let a = startedAt, let m = arSession.currentFrame?.camera.transform.columns.3 else { return false }
+        return simd_distance(SIMD2(a.x, a.z), SIMD2(m.x, m.z)) > 2
+    }
 
     init(library: Library, projectID: UUID, roomName: String, continuing: Room? = nil, near: Room? = nil, floor: Floor.ID? = nil) {
         self.library = library
@@ -230,7 +236,10 @@ final class ScanController: NSObject {
                     self.lostOrigin()
                     return
                 }
-                if let frame = self.arSession.currentFrame.map(Frame.init) { self.seen.add(frame) }
+                if let frame = self.arSession.currentFrame.map(Frame.init) {
+                    if self.startedAt == nil, frame.tracking == .normal { self.startedAt = SIMD3(frame.pose.columns.3.x, frame.pose.columns.3.y, frame.pose.columns.3.z) }
+                    self.seen.add(frame)
+                }
             }
         }
     }

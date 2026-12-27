@@ -33,6 +33,7 @@ private struct ScanContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var leaving = false
+    @State private var closing = false
 
     var body: some View {
         switch controller.phase {
@@ -118,7 +119,7 @@ private struct ScanContent: View {
                 HStack {
                     Button("Sair") { leaving = true }.buttonStyle(.bordered)
                     Spacer()
-                    Button("Finalizar") { Task { await controller.finish() } }.buttonStyle(.borderedProminent)
+                    Button("Finalizar") { if controller.isFarFromStart { closing = true } else { Task { await controller.finish() } } }.buttonStyle(.borderedProminent)
                         .disabled(controller.phase != .scanning)
                 }
                 .controlSize(.large)
@@ -130,6 +131,10 @@ private struct ScanContent: View {
             Button("Sair", role: .destructive) { controller.abandon(); dismiss() }
             Button("Continuar escaneando", role: .cancel) {}
         } message: { Text("A gravação fica no projeto e pode ser recuperada depois.") }
+        .confirmationDialog("Volte para perto de onde começou", isPresented: $closing, titleVisibility: .visible) {
+            Button("Continuar escaneando", role: .cancel) {}
+            Button("Finalizar assim mesmo") { Task { await controller.finish() } }
+        } message: { Text("Ao ver de novo as primeiras paredes, o app corrige a posição que o iPhone perdeu no caminho.") }
     }
 
     private func message(_ text: String, _ icon: String, @ViewBuilder action: () -> some View) -> some View {
