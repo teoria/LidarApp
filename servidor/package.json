@@ -1,0 +1,11 @@
+{
+  "name": "lidarapp-servidor",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/servidor.js",
+    "admin": "node --disable-warning=ExperimentalWarning src/admin.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/*.test.js\""
+  }
+}

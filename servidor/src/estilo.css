@@ -1,0 +1,43 @@
+/* Página como prancha: folha branca, traço fino e um carimbo. O laranja quer dizer "deduzido" e não serve para mais nada. */
+:root { color-scheme: light; --tinta: #17232b; --cinza: #55636c; --linha: #c3ccd1; --fundo: #eef1f2; --azul: #0b5578; --deduzido: #b85400; --perigo: #a11b1b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fundo); color: var(--tinta); font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 62rem; margin: 1.25rem auto; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 2.5rem; background: #fff; border: 1px solid var(--linha); }
+header, footer { max-width: 62rem; margin: 0 auto; padding: .75rem clamp(1rem, 4vw, 2.5rem); }
+nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; }
+nav form { margin: 0 0 0 auto; }
+footer { font-size: .9rem; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 .75rem; text-wrap: balance; overflow-wrap: anywhere; }
+h2 { font-size: 1.15rem; margin: 2rem 0 .5rem; padding-top: .75rem; border-top: 1px solid var(--linha); overflow-wrap: anywhere; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; }
+p, li { max-width: 68ch; overflow-wrap: anywhere; }
+a { color: var(--azul); }
+:focus-visible { outline: 3px solid var(--azul); outline-offset: 2px; }
+.pular { position: absolute; left: -999rem; }
+.pular:focus { left: 1rem; top: .5rem; background: #fff; padding: .5rem; z-index: 1; }
+.estreito { max-width: 24rem; margin: 0 auto; }
+form { margin: .75rem 0; }
+label { display: block; margin: 0 0 .9rem; font-weight: 600; max-width: 24rem; }
+label.linha { display: flex; gap: .6rem; align-items: flex-start; font-weight: 400; max-width: 34rem; }
+input:not([type=checkbox], [type=hidden]), select { display: block; width: 100%; margin-top: .25rem; padding: .6rem .7rem; font: inherit; font-weight: 400; color: inherit; background: #fff; border: 1px solid #7b8a93; border-radius: 3px; }
+input[type=checkbox] { width: 1.25rem; height: 1.25rem; flex: none; margin: .15rem 0 0; }
+button, .botao { display: inline-block; min-height: 2.75rem; padding: .55rem 1.1rem; font: inherit; font-weight: 600; line-height: 1.5; color: #fff; background: var(--azul); border: 1px solid var(--azul); border-radius: 3px; text-decoration: none; cursor: pointer; }
+.discreto { color: var(--azul); background: #fff; }
+.perigo { background: var(--perigo); border-color: var(--perigo); }
+.nota { color: var(--cinza); font-size: .9rem; font-weight: 400; }
+.erro { border-left: 4px solid var(--perigo); padding: .5rem .75rem; background: #fbeeee; }
+.aviso { border-left: 4px solid var(--deduzido); padding: .5rem .75rem; background: #fdf4ec; }
+.certo { border-left: 4px solid var(--azul); padding: .5rem .75rem; background: #eef6fa; }
+.deduzido { color: var(--deduzido); }
+.lista { list-style: none; padding: 0; margin: .5rem 0; }
+.lista li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center; max-width: none; padding: .75rem 0; border-top: 1px solid var(--linha); }
+.lista form { margin: 0; }
+.acoes { display: flex; flex-wrap: wrap; gap: .6rem; margin: .75rem 0; }
+/* Num telefone a planta inteira ficaria ilegível: ela mantém o tamanho e rola de lado. */
+.planta { overflow-x: auto; border: 1px solid var(--linha); margin: .75rem 0; }
+.planta svg { display: block; width: 100%; min-width: 40rem; height: auto; max-height: 48rem; }
+.tabela { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+caption { text-align: left; font-weight: 600; padding: .25rem 0; }
+th, td { text-align: left; padding: .4rem .9rem .4rem 0; border-bottom: 1px solid var(--linha); vertical-align: top; }
+@media print { body { background: #fff; } main { border: 0; margin: 0; } header, footer, .pular { display: none; } .planta { overflow: visible; border: 0; } .planta svg { min-width: 0; } }

@@ -1,0 +1,550 @@
+{
+ "address": "",
+ "createdAt": "2026-12-27T03:33:43Z",
+ "floors": [
+  {
+   "id": "7D7D4B94-736F-4372-AFCD-AAE6F9FFBAC7",
+   "name": "Térreo",
+   "rooms": [
+    {
+     "ceilingHeight": {
+      "origin": "medido",
+      "value": 2.7
+     },
+     "electricalPoints": [
+      {
+       "along": 1,
+       "ceilingPosition": [
+        0,
+        0
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 0.3
+       },
+       "id": "01C55C27-39E2-427D-AD5A-EEED2377B021",
+       "kind": "tomada",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": "",
+       "wallID": "51BB2159-0DBE-47F1-9549-E1058AA393EA"
+      },
+      {
+       "along": 0,
+       "ceilingPosition": [
+        8.5,
+        -1
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 2.7
+       },
+       "id": "AC735F8D-8208-4870-9CB9-D345262A326B",
+       "kind": "luzTeto",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": ""
+      }
+     ],
+     "floorLevel": -1.4,
+     "id": "05C31DF3-5BF0-42D1-9FB6-0D7C2AF0DA34",
+     "isClosed": true,
+     "mouldingHeight": 0.15,
+     "name": "Sala",
+     "notes": "Infiltração perto da janela.\nPiso de taco solto.",
+     "openings": [
+      {
+       "center": 1,
+       "height": {
+        "origin": "deduzido",
+        "value": 2.1
+       },
+       "id": "F4764DE7-7666-4DD4-ACDB-FD49839F849C",
+       "kind": "porta",
+       "sill": {
+        "origin": "deduzido",
+        "value": 0
+       },
+       "wallID": "750B55F4-2BE9-497A-B8BC-5517C57F57FD",
+       "width": {
+        "origin": "deduzido",
+        "value": 0.8
+       },
+       "swing": {
+        "hingeAtStart": true,
+        "inward": true
+       }
+      },
+      {
+       "center": 2,
+       "height": {
+        "origin": "deduzido",
+        "value": 1
+       },
+       "id": "6823FCDE-54C3-4F06-8617-CF9AC5AFB053",
+       "kind": "janela",
+       "sill": {
+        "origin": "deduzido",
+        "value": 1.1
+       },
+       "wallID": "93A28AE3-B996-4C22-A28B-623AC1234184",
+       "width": {
+        "origin": "deduzido",
+        "value": 1.2
+       }
+      }
+     ],
+     "placement": {
+      "translation": [
+       0,
+       0,
+       0
+      ],
+      "yaw": 0
+     },
+     "reviewedAt": "1970-01-01T00:00:00Z",
+     "walls": [
+      {
+       "end": [
+        11,
+        -2
+       ],
+       "id": "750B55F4-2BE9-497A-B8BC-5517C57F57FD",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        7,
+        -2
+       ]
+      },
+      {
+       "end": [
+        11,
+        1
+       ],
+       "id": "51BB2159-0DBE-47F1-9549-E1058AA393EA",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        11,
+        -2
+       ],
+       "thickness": {
+        "value": 0.2,
+        "origin": "manual"
+       },
+       "opposite": {
+        "wallID": "05E96F43-8A39-42B9-AB3B-B74084CAC48B",
+        "angle": 0.4,
+        "drift": 0.02,
+        "adjusted": true
+       },
+       "visits": {
+        "count": 2,
+        "spread": 0.01
+       }
+      },
+      {
+       "end": [
+        7,
+        1
+       ],
+       "id": "93A28AE3-B996-4C22-A28B-623AC1234184",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        11,
+        1
+       ]
+      },
+      {
+       "end": [
+        7,
+        -2
+       ],
+       "id": "05E96F43-8A39-42B9-AB3B-B74084CAC48B",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        7,
+        1
+       ]
+      }
+     ],
+     "warnings": [
+      "Pouco vista: parede B."
+     ],
+     "beams": [
+      {
+       "id": "00000000-0000-4000-8000-000000000001",
+       "start": [
+        9,
+        -2
+       ],
+       "end": [
+        9,
+        1
+       ],
+       "width": {
+        "value": 0.2,
+        "origin": "medido"
+       },
+       "drop": {
+        "value": 0.3,
+        "origin": "deduzido"
+       },
+       "status": "confirmado"
+      },
+      {
+       "id": "00000000-0000-4000-8000-000000000002",
+       "start": [
+        7,
+        0
+       ],
+       "end": [
+        11,
+        0
+       ],
+       "width": {
+        "value": 0.2,
+        "origin": "medido"
+       },
+       "drop": {
+        "value": 0.3,
+        "origin": "medido"
+       },
+       "status": "pendente"
+      }
+     ]
+    },
+    {
+     "ceilingHeight": {
+      "origin": "medido",
+      "value": 2.7
+     },
+     "electricalPoints": [
+      {
+       "along": 1,
+       "ceilingPosition": [
+        0,
+        0
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 0.3
+       },
+       "id": "5BC33F97-97FA-4326-A667-AC5876B3CF71",
+       "kind": "tomada",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": "",
+       "wallID": "24E79DE5-2B48-4B61-8CCE-DE038A955A74"
+      },
+      {
+       "along": 0,
+       "ceilingPosition": [
+        1.5030455936890417,
+        10.731168718141024
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 2.7
+       },
+       "id": "DC07E7B5-7E23-4BE6-B6CA-F462B16E913A",
+       "kind": "luzTeto",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": ""
+      }
+     ],
+     "floorLevel": -1.2,
+     "id": "F6698757-2DC0-45EA-B233-B3D23659E209",
+     "isClosed": true,
+     "name": "Quarto",
+     "openings": [
+      {
+       "center": 1,
+       "height": {
+        "origin": "deduzido",
+        "value": 2.1
+       },
+       "id": "E2A17630-C21D-46CF-8916-BC11D902B88B",
+       "kind": "porta",
+       "sill": {
+        "origin": "deduzido",
+        "value": 0
+       },
+       "wallID": "53882F38-CC39-49EB-88EF-53ADB303625C",
+       "width": {
+        "origin": "deduzido",
+        "value": 0.8
+       }
+      },
+      {
+       "center": 2,
+       "height": {
+        "origin": "deduzido",
+        "value": 1
+       },
+       "id": "0CB8A61E-E751-4130-AB96-CD302A55A450",
+       "kind": "janela",
+       "sill": {
+        "origin": "deduzido",
+        "value": 1.1
+       },
+       "wallID": "14FC51F4-FBBD-4BEB-B55F-F8D603909855",
+       "width": {
+        "origin": "deduzido",
+        "value": 1.2
+       }
+      }
+     ],
+     "reviewedAt": "1970-01-01T00:00:00Z",
+     "walls": [
+      {
+       "end": [
+        3.2945265618534654,
+        10.932653061713072
+       ],
+       "id": "53882F38-CC39-49EB-88EF-53ADB303625C",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        1,
+        9
+       ]
+      },
+      {
+       "end": [
+        1.3618735001403923,
+        13.227179623566538
+       ],
+       "id": "24E79DE5-2B48-4B61-8CCE-DE038A955A74",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        3.2945265618534654,
+        10.932653061713072
+       ]
+      },
+      {
+       "end": [
+        -0.932653061713073,
+        11.294526561853466
+       ],
+       "id": "14FC51F4-FBBD-4BEB-B55F-F8D603909855",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        1.3618735001403923,
+        13.227179623566538
+       ]
+      },
+      {
+       "end": [
+        1,
+        9
+       ],
+       "id": "B09542F5-8AEB-4EA0-A89E-F95C202AE31F",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        -0.932653061713073,
+        11.294526561853466
+       ]
+      }
+     ],
+     "warnings": [],
+     "placement": {
+      "yaw": 2.441592653589793,
+      "translation": [
+       15.56280137242371,
+       4.089361998322703,
+       -0.2
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "B761DD52-7B59-4D7B-96E0-77DA937E282A",
+   "level": {
+    "origin": "medido",
+    "value": 2.9
+   },
+   "name": "Superior",
+   "rooms": [
+    {
+     "ceilingHeight": {
+      "origin": "medido",
+      "value": 2.7
+     },
+     "electricalPoints": [
+      {
+       "along": 1,
+       "ceilingPosition": [
+        0,
+        0
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 0.3
+       },
+       "id": "2F918257-591D-410A-82C9-556765526875",
+       "kind": "tomada",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": "",
+       "wallID": "2758798C-F0C1-4F0C-B39E-7E266AF67A08"
+      },
+      {
+       "along": 0,
+       "ceilingPosition": [
+        8.5,
+        -1
+       ],
+       "circuit": "",
+       "height": {
+        "origin": "medido",
+        "value": 2.7
+       },
+       "id": "3DCB7064-1B1C-4F02-863C-2A732B08E60C",
+       "kind": "luzTeto",
+       "observations": 1,
+       "status": "confirmado",
+       "voltage": ""
+      }
+     ],
+     "floorLevel": 1.5,
+     "hasPlasterCeiling": true,
+     "id": "C1B454C0-2454-4F0E-9FEC-3E21C111D979",
+     "isClosed": true,
+     "name": "Suíte",
+     "openings": [
+      {
+       "center": 1,
+       "height": {
+        "origin": "deduzido",
+        "value": 2.1
+       },
+       "id": "4C51B0D5-1F78-492B-AAE5-BDE7C7F31579",
+       "kind": "porta",
+       "sill": {
+        "origin": "deduzido",
+        "value": 0
+       },
+       "wallID": "93634A1D-F9B8-4C80-AC31-692FCC2E6844",
+       "width": {
+        "origin": "deduzido",
+        "value": 0.8
+       }
+      },
+      {
+       "center": 2,
+       "height": {
+        "origin": "deduzido",
+        "value": 1
+       },
+       "id": "FABF4F27-A955-4A9D-A91B-354F7A9FD393",
+       "kind": "janela",
+       "sill": {
+        "origin": "deduzido",
+        "value": 1.1
+       },
+       "wallID": "87CC3F5B-9A7B-4217-8994-1EF92B27E078",
+       "width": {
+        "origin": "deduzido",
+        "value": 1.2
+       }
+      }
+     ],
+     "placement": {
+      "translation": [
+       0,
+       0,
+       0
+      ],
+      "yaw": 0
+     },
+     "reviewedAt": "1970-01-01T00:00:00Z",
+     "walls": [
+      {
+       "end": [
+        11,
+        -2
+       ],
+       "id": "93634A1D-F9B8-4C80-AC31-692FCC2E6844",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        7,
+        -2
+       ]
+      },
+      {
+       "end": [
+        11,
+        1
+       ],
+       "id": "2758798C-F0C1-4F0C-B39E-7E266AF67A08",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        11,
+        -2
+       ],
+       "gap": {
+        "below": 0,
+        "above": 1.6,
+        "answer": "baixa"
+       }
+      },
+      {
+       "end": [
+        7,
+        1
+       ],
+       "id": "87CC3F5B-9A7B-4217-8994-1EF92B27E078",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        11,
+        1
+       ]
+      },
+      {
+       "end": [
+        7,
+        -2
+       ],
+       "id": "8B6AF616-E4C7-40F1-B6CA-2B69E7DC4C07",
+       "inOutline": true,
+       "lengthOrigin": "medido",
+       "start": [
+        7,
+        1
+       ]
+      }
+     ],
+     "warnings": []
+    }
+   ]
+  }
+ ],
+ "formatVersion": 1,
+ "id": "A10AD310-F97A-4D0D-9476-D8FAC9286B43",
+ "name": "Casa d'Ávila; nº 1",
+ "sheet": {
+  "author": "Ana Souza",
+  "client": "João",
+  "number": "01/03",
+  "paper": "A4",
+  "registry": "CAU A0000-0",
+  "revision": ""
+ }
+}
