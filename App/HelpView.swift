@@ -425,7 +425,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "A medida não bate com a trena", steps: [
                     "Meça de canto a canto, acima do rodapé.", "Digite na lista de paredes. Isso só confere, não muda a planta.",
                     "Toque em Ajustar a planta pela trena. As vizinhas acompanham e os ângulos ficam.",
-                    "Para desfazer, toque em Medir de novo. Continuar gravação também desfaz: ajuste outra vez no fim."]),
+                    "Para desfazer, apague os números da trena e toque em Medir de novo. Continuar gravação também desfaz: ajuste outra vez no fim."]),
                 HelpItem(title: "O scan foi interrompido", text: "Ligação, bateria, ou você tocou em Sair.", steps: [
                     "Abra o projeto e procure Scans interrompidos.", "Toque em Recuperar scan.",
                     "Confira as paredes com a trena. O cômodo recuperado pode não oferecer Continuar gravação; se faltar uma parte, escaneie de novo."]),
@@ -442,7 +442,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                     "Siga para o que faltou, sem cortar caminho.", "Toque em Finalizar. O que você já editou é mantido."]),
             ]),
             HelpSection(title: "Medir de novo", items: [
-                HelpItem(title: "Não escaneia", icon: "arrow.clockwise", text: "Refaz a conta com a gravação que já está no aparelho. Use depois de atualizar o app ou para desfazer o ajuste pela trena. Não traz parede que a câmera não viu."),
+                HelpItem(title: "Não escaneia", icon: "arrow.clockwise", text: "Refaz a conta com a gravação que já está no aparelho. Use depois de atualizar o app. O ajuste pela trena é mantido; para desfazê-lo, apague antes os números da trena. Não traz parede que a câmera não viu."),
             ]),
             HelpSection(title: "Quando refazer do zero", items: [
                 HelpItem(title: "Refaça o cômodo se", icon: "arrow.counterclockwise", text: "Várias paredes erram mais de 5 cm na trena.\nA planta saiu torta, ou com a mesma parede em dois lugares.\nO app avisou de uma interrupção no meio da gravação.\nA obra mudou as paredes."),
@@ -490,7 +490,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             HelpSection(title: "De onde veio a medida", items: [
                 HelpItem(title: "Medido", icon: "dot.radiowaves.left.and.right", text: "Saiu da profundidade do LiDAR."),
                 HelpItem(title: "Deduzido", icon: "asterisk", text: "O app estimou, porque o LiDAR não viu o bastante. É o caso da parede completada, da espessura e das portas e janelas cuja borda ele não viu bem."),
-                HelpItem(title: "Manual", icon: "hand.point.up.left", text: "Foi você quem digitou. O app mantém esse valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido."),
+                HelpItem(title: "Manual", icon: "hand.point.up.left", text: "Foi você quem digitou. O app mantém esse valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido depois de Continuar gravação."),
             ]),
         ]
         case .documentos: [

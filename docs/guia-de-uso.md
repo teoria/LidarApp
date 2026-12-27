@@ -163,7 +163,7 @@ Se aparecer o aviso “Emenda entre as gravações não conferida”, meça com 
 **Medir de novo não escaneia.** Ele refaz a conta com a gravação que já está no aparelho. Use:
 
 - depois de atualizar o app, para aproveitar melhorias na medida;
-- para desfazer o ajuste pela trena.
+- para desfazer o ajuste pela trena, depois de apagar os números da trena. Com os números lá, o ajuste é mantido.
 
 Ele não traz parede que a câmera não viu.
 
@@ -172,7 +172,7 @@ Ele não traz parede que a câmera não viu.
 1. Meça a parede de canto a canto, acima do rodapé.
 2. Digite na lista **Paredes, em metros**. Até aqui a planta não muda: o número só serve para conferir.
 3. Toque em **Ajustar a planta pela trena**. A parede fica com a medida digitada, as vizinhas acompanham e os ângulos não mudam.
-4. Para desfazer, toque em **Medir de novo**. Continuar gravação também desfaz o ajuste. Os números da trena ficam guardados, então basta tocar em Ajustar outra vez no fim.
+4. Para desfazer, apague os números da trena e toque em **Medir de novo**. Continuar gravação também desfaz o ajuste. Nesse caso, os números da trena ficam guardados, então basta tocar em Ajustar outra vez no fim.
 
 O botão aparece quando o cômodo está fechado e a trena deu diferente. Se o app disser que as medidas não fecham entre si, confira se não houve erro de digitação.
 
@@ -287,7 +287,7 @@ O app **não** mostra:
 |---|---|
 | Medido | Saiu da profundidade do LiDAR. |
 | Deduzido | O app estimou, porque o LiDAR não viu o bastante. Vale para parede completada, espessura e portas e janelas cuja borda ele não viu bem. |
-| Manual | Você digitou. O app mantém o valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido. |
+| Manual | Você digitou. O app mantém o valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido depois de Continuar gravação. |
 
 ## 8. Documentos e entrega
 

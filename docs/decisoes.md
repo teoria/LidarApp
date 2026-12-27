@@ -62,6 +62,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | Sem contraste claro, vale o RoomPlan, com asterisco | Medir assim mesmo | Porta fechada na mesma face da parede não tem borda visível | A mesma função |
 | Passagem que só o LiDAR viu entra como vão, com aviso | Ignorar | Vão sem porta é o que o RoomPlan mais esquece | `WallGrid.passages` |
 | Vão que você apagou não volta ao medir de novo, e vão ou viga que você editou não some | Refazer tudo | A resposta de quem está no local vale mais que o sensor | `keepingEdits` |
+| Medir de novo refaz o ajuste pela trena nas paredes que já estavam ajustadas | Desfazer o ajuste | A trena vale mais que o sensor, e perder o ajuste sem aviso confunde | `keepingTapeFit` |
 | O sentido de abertura é informado por você | Adivinhar | O sensor não vê a dobradiça | "Abre", na revisão |
 
 ## Ajuda, vídeo e refazer

@@ -73,3 +73,20 @@ extension Room {
         return out
     }
 }
+
+extension Room {
+    /// Refaz o ajuste que o cômodo anterior já tinha. Só valem as paredes ajustadas antes e com a trena ainda digitada.
+    func keepingTapeFit(of old: Room) -> Room {
+        let fixed = Set(old.walls.filter { $0.lengthOrigin == .manual && $0.tapeLength != nil }.map(\.id))
+        guard !fixed.isEmpty else { return self }
+        var room = self
+        for i in room.walls.indices where !fixed.contains(room.walls[i].id) { room.walls[i].tapeLength = nil }
+        guard var fit = try? room.adjustedToTape() else {
+            room = self
+            room.warnings.append("O ajuste pela trena não pôde ser refeito. Confira os números da trena e toque em Ajustar a planta pela trena.")
+            return room
+        }
+        for i in fit.walls.indices { fit.walls[i].tapeLength = walls[i].tapeLength }
+        return fit
+    }
+}

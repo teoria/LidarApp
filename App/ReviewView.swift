@@ -105,7 +105,7 @@ struct ReviewView: View {
                     }
                 }
             } header: { Text("Paredes, em metros") } footer: {
-                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Medir de novo desfaz.\n\nA espessura vale para todas as paredes do cômodo: meça na lateral de uma porta. Em branco, o app usa a distância até o cômodo vizinho ou, sem vizinho, 15 cm.")
+                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Para desfazer, apague os números e toque em Medir de novo.\n\nA espessura vale para todas as paredes do cômodo: meça na lateral de uma porta. Em branco, o app usa a distância até o cômodo vizinho ou, sem vizinho, 15 cm.")
             }
 
             Section {

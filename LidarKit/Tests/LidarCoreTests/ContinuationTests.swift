@@ -250,6 +250,26 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     #expect(again.walls.map(\.id) == room.walls.map(\.id))
 }
 
+@Test func remeasuringKeepsTheTapeFit() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let session = try await record(SyntheticRoom(), walls: Set(0..<6), in: dir)
+    var room = try await session.process(name: "Sala")
+    let a = room.walls[0].id, b = room.walls[1].id
+    room.walls[0].tapeLength = room.walls[0].length.value + 0.05
+    let target = room.walls[0].tapeLength!
+    room = try room.adjustedToTape()
+    room.walls[1].tapeLength = room.walls[1].length.value + 0.05  // digitada depois, sem tocar em Ajustar
+    let free = room.walls[1].length.value
+    var again = try await session.remeasured(room)
+    #expect(abs(again.walls.first { $0.id == a }!.length.value - target) < 0.002)
+    let other = again.walls.first { $0.id == b }!
+    #expect(abs(other.length.value - free) < 0.01 && other.lengthOrigin != .manual && other.tapeLength != nil, "\(other)")
+    // Sem o número da trena, medir de novo desfaz o ajuste.
+    again.walls[again.walls.firstIndex { $0.id == a }!].tapeLength = nil
+    #expect(try await session.remeasured(again).walls.first { $0.id == a }!.length.value < target - 0.03)
+}
+
 @Test func pauseDuringRecordingIsReported() async throws {
     let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: dir) }

@@ -305,7 +305,7 @@ extension RecordedSession {
         room.electricalPoints = []
         room.openings.removeAll { o in !o.isPassage && !old.openings.contains { $0.id == o.id } }
         room.warnings += old.warnings.filter { $0.hasPrefix("Emenda") || ($0.hasPrefix("Interrupção") && manifest.map != nil) }
-        return room.keepingEdits(of: old)
+        return room.keepingEdits(of: old).keepingTapeFit(of: old)
     }
 
     /// Junta a este cômodo a gravação que o completa. As duas originais ficam intactas: quem chama apaga depois de salvar.
