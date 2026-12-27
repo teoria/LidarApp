@@ -1,6 +1,6 @@
 # LidarApp
 
-Levantamento de interiores com LiDAR. Esta é a fase 1: um cômodo, do scan à planta cotada em PDF. O escopo está em [docs/spec-fase-1.md](docs/spec-fase-1.md), e o que já foi adiantado das fases seguintes em [docs/spec-fases-2-a-4.md](docs/spec-fases-2-a-4.md), [docs/spec-fase-5.md](docs/spec-fase-5.md) e [docs/spec-fases-6-e-7.md](docs/spec-fases-6-e-7.md).
+Levantamento de interiores com LiDAR. Do scan à planta cotada: cômodos, andares, elétrica, forro, corte, elevações, relatório, DXF, planilha e IFC. O escopo está em [docs/spec-fase-1.md](docs/spec-fase-1.md), e o das fases seguintes em [docs/spec-fases-2-a-4.md](docs/spec-fases-2-a-4.md), [docs/spec-fase-5.md](docs/spec-fase-5.md) e [docs/spec-fases-6-e-7.md](docs/spec-fases-6-e-7.md).
 
 - `App/`: telas e captura (RoomPlan e ARKit).
 - `LidarKit/`: modelo, gravação, geometria e PDF. Não depende do ARKit e roda no Mac.
@@ -27,6 +27,10 @@ swift run -c release lidar-replay --suite <pasta> --saida atual.json --base base
 ```
 
 As sessões ficam em `Projetos/<id>.lidarproj/sessions`, visíveis no Finder com o aparelho ligado ao Mac. Elas mostram o interior de imóveis reais, então não entram no git.
+
+Para juntar uma continuação: `lidar-replay <primeira.lidarsession> --continuar <segunda.lidarsession> --pdf planta.pdf`.
+
+A cada envio, o GitHub roda os testes, compila o app e abre o IFC e o DXF de uma casa de exemplo com `ifcopenshell` e `ezdxf`.
 
 ## No aparelho
 

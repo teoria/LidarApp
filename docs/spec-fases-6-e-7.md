@@ -9,7 +9,11 @@ Só cálculo, testado no Mac com cômodos simulados. Nada disto aparece no app a
 - `FloorStack` calcula a altura piso a piso e avisa se a distância entre o teto de baixo e o piso de cima sair de 5 a 80 cm (faixa larga, escolha minha).
 - No teste, um desalinhamento de mais de 10 cm entre malhas parcialmente sobrepostas cai para menos de 1 cm.
 
-**Falta:** relocalização por `ARWorldMap`, fluxo guiado de escada, substituir a área repetida pelo dado melhor. Dependem do aparelho.
+- Cada cômodo guarda `placement`, a posição dele no projeto. Há dois jeitos de obtê-la: escanear partindo de um cômodo pronto, ou encaixar pela porta na planta do andar.
+- Ao assumir a sessão, o RoomPlan zera a posição do aparelho e mantém a direção. Medido num iPhone 15 Pro. `OriginTracker` mede o salto, e `SessionManifest.origin` o guarda.
+- Andares com altura do piso medida, digitada ou deduzida (teto de baixo mais 15 cm, com asterisco).
+
+**Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; desenhar a escada; substituir a área repetida pelo dado melhor.
 
 ## Fase 7: quantitativos e DXF
 
@@ -18,4 +22,7 @@ Só cálculo, testado no Mac com cômodos simulados. Nada disto aparece no app a
 
 **Em aberto:** se o app oferece DXF e quantitativos sem rede. O plano também prevê escrever DXF no servidor; se ele não rodar Swift, este código serve de referência, e não de peça pronta.
 
-**Falta:** cortes, planta de forro, relatório de vistoria, prancha configurável e IFC.
+- Corte por um plano móvel, planta de forro, relatório de vistoria, prancha com papel, escala e carimbo.
+- `IFC`: IFC4 com andares, ambientes, paredes, portas, janelas e pontos elétricos. Paredes com 7,5 cm para fora da face medida: a espessura é assumida, e o arquivo diz isso.
+
+**Falta:** abrir o IFC no Revit e no Archicad; link para o cliente, que depende de um servidor.

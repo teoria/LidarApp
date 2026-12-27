@@ -43,5 +43,5 @@ jobs:
         with:
           name: amostras
           path: amostras
-      - run: pip install ifcopenshell==0.9.0.post1 ezdxf==1.4.5
+      - run: pip install ifcopenshell==0.9.0.post1 ezdxf==1.4.5 pytest
       - run: python scripts/conferir_arquivos.py amostras

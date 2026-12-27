@@ -29,7 +29,7 @@ Partes que não dependem de aparelho, de modelo treinado nem de decisão em aber
 
 Reprova também se um ambiente ou uma medida some da rodada.
 
-**Falta:** gravar os cinco ambientes com gabarito e ligar no CI, que depende de um repositório remoto.
+**Falta:** gravar os cinco ambientes com gabarito. Os testes já rodam no GitHub (`.github/workflows/testes.yml`).
 
 ## Fase 4: cobertura e orientação
 
