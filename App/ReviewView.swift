@@ -114,6 +114,15 @@ struct ReviewView: View {
                 }
             }
 
+            let checks = room.wallChecks
+            if !checks.isEmpty {
+                Section {
+                    ForEach(checks, id: \.text) { check in
+                        if check.alert { Label(check.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) } else { Text(check.text) }
+                    }
+                } header: { Text("Conferência das paredes") } footer: { Text("O app compara cada parede com a que está de frente para ela, e as vezes em que o sensor passou pela mesma parede.") }
+            }
+
             beams
 
             if room.isClosed {

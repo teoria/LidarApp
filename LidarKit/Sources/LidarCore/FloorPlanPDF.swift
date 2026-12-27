@@ -129,7 +129,9 @@ public struct FloorPlanPDF {
         if preview {
             if floor == nil {
                 for (i, w) in walls.enumerated() {
-                    let p = at(w.start + w.direction * w.length.value * 0.2), n = normal(at(w.start), at(w.end))
+                    // Fora dos vãos, para não cair sobre a letra deles.
+                    let holes = rooms[0].holes(in: w), s = [0.2, 0.8, 0.5, 0.08, 0.92].map { $0 * w.length.value }.first { s in holes.allSatisfy { s < $0.from - 6 / k || s > $0.to + 6 / k } } ?? w.length.value * 0.2
+                    let p = at(w.start + w.direction * s), n = normal(at(w.start), at(w.end))
                     text(wallTag(i), p.offset(n.x * 9, n.y * 9 - 3), 9, bold: true, color: gray, align: 0.5, c)
                 }
             }

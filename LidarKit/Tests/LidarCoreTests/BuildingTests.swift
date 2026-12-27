@@ -172,6 +172,29 @@ private func area(_ path: CGPath) -> Double {
     #expect(swingNote(sampleBuilding().floors[0].rooms).contains("só nas portas"))
 }
 
+@Test func wallChecksReadAsSentences() throws {
+    var project = sampleBuilding(), r = project.floors[0].rooms[0]
+    #expect(r.wallChecks.isEmpty)
+    let id = r.walls.map(\.id)
+    r.walls[0].opposite = OppositeCheck(wallID: id[2], angle: -0.8, drift: 0.04, adjusted: true)
+    r.walls[2].opposite = OppositeCheck(wallID: id[0], angle: 0.8, drift: 0.04, adjusted: true)
+    r.walls[1].opposite = OppositeCheck(wallID: id[3], angle: 2.4, drift: 0.09, adjusted: false)
+    r.walls[0].visits = WallVisits(count: 3, spread: 0.012)
+    r.walls[1].visits = WallVisits(count: 1, spread: 0)
+    r.walls[3].visits = WallVisits(count: 2, spread: 0.05)
+    #expect(r.wallChecks.map(\.text) == [
+        "Parede A: paralela à C (o app corrigiu 0,8°).",
+        "Parede B: 2,4° fora do paralelo com a D, 9 cm na ponta. Confira a diagonal com a trena.",
+        "Parede A: vista 3 vezes, diferença de até 1,2 cm.",
+        "Parede D: vista 2 vezes, diferença de até 5,0 cm. Confira com a trena.",
+    ])
+    #expect(r.wallChecks.map(\.alert) == [false, true, false, true])
+    project.upsert(r)
+    let data = try ReportPDF.render(project: project)
+    #expect(PDFDocument(data: data)?.string?.contains("Conferência das paredes") == true)
+    if let path = ProcessInfo.processInfo.environment["AMOSTRAS"] { try data.write(to: URL(filePath: path).appending(path: "relatorio-conferencia.pdf")) }
+}
+
 @Test func roomsJoinThroughDoor() {
     let project = sampleBuilding(), floor = project.floors[0], sala = floor.placedRooms[0], quarto = floor.placedRooms[1]
     func door(_ r: Room) -> SIMD2<Double> { r.walls[0].start + r.walls[0].direction * r.openings[0].center }

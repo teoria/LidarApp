@@ -102,6 +102,8 @@ public enum ReportPDF {
                 [wallTag(i), metres(w.length), w.tapeLength.map { metres($0) } ?? "", metres(bodies[i].thickness), w.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? ""]
             }, [0.16, 0.24, 0.2, 0.22, 0.18])
             line(thicknessNote([bodies]), 8, color: gray)
+            let checks = room.wallChecks
+            if !checks.isEmpty { heading("Conferência das paredes", 10); for check in checks { line(check.text, color: check.alert ? orange : black) } }
             if !room.openings.isEmpty {
                 heading("Portas, janelas e vãos", 10)
                 table(["Vão", "Parede", "Largura (m)", "Altura (m)", "Peitoril (m)", "Abertura"], FloorPlanPDF.tagged(room.openings).map { tag, o in
@@ -138,5 +140,26 @@ public enum ReportPDF {
         c.endPDFPage()
         c.closePDF()
         return data as Data
+    }
+}
+
+extension Room {
+    /// O que o app conferiu em cada parede: paralelismo com a oposta e repetição entre passagens do sensor. `alert` pede conferência em campo.
+    public var wallChecks: [(text: String, alert: Bool)] {
+        func number(_ v: Double) -> String { String(format: "%.1f", locale: Locale(identifier: "pt_BR"), v) }
+        var out: [(text: String, alert: Bool)] = [], told = Set<Set<UUID>>()
+        for (i, w) in walls.enumerated() {
+            guard let o = w.opposite, let j = walls.firstIndex(where: { $0.id == o.wallID }), told.insert([w.id, o.wallID]).inserted else { continue }  // o par conta uma vez
+            let angle = abs(o.angle), drift = abs(o.drift), pair = "Parede \(wallTag(i)): "
+            if o.adjusted { out.append((pair + "paralela à \(wallTag(j))" + (angle >= 0.05 ? " (o app corrigiu \(number(angle))°)." : "."), false)) }
+            else if angle < 0.05 || drift < 0.005 { out.append((pair + "paralela à \(wallTag(j)).", false)) }
+            else { out.append((pair + "\(number(angle))° fora do paralelo com a \(wallTag(j)), \(Int((drift * 100).rounded())) cm na ponta. Confira a diagonal com a trena.", true)) }
+        }
+        for (i, w) in walls.enumerated() {
+            guard let v = w.visits, v.count > 1 else { continue }
+            let far = v.spread > 0.02  // o erro esperado do sensor
+            out.append(("Parede \(wallTag(i)): vista \(v.count) vezes, diferença de até \(number(v.spread * 100)) cm." + (far ? " Confira com a trena." : ""), far))
+        }
+        return out
     }
 }
