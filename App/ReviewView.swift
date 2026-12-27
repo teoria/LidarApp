@@ -86,7 +86,7 @@ struct ReviewView: View {
                             .accessibilityLabel("Medida de trena da parede \(tag)")
                     }
                 }
-                LabeledContent("Espessura das paredes") {
+                LabeledContent("Espessura") {
                     TextField("0,15 assumida", value: thickness, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                         .accessibilityLabel("Espessura das paredes do cômodo, em metros")
                 }
@@ -120,8 +120,10 @@ struct ReviewView: View {
             let checks = room.wallChecks
             if !checks.isEmpty {
                 Section {
-                    ForEach(checks, id: \.text) { check in
-                        if check.alert { Label(check.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) } else { Text(check.text) }
+                    ForEach(checks.filter(\.alert), id: \.text) { Label($0.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    let good = checks.filter { !$0.alert }
+                    if !good.isEmpty {
+                        DisclosureGroup(good.count == 1 ? "1 conferência sem problema" : "\(good.count) conferências sem problema") { ForEach(good, id: \.text) { Text($0.text) } }
                     }
                 } header: { Text("Conferência das paredes") } footer: { Text("O app compara cada parede com a que está de frente para ela, e as vezes em que o sensor passou pela mesma parede.") }
             }
