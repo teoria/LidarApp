@@ -335,6 +335,8 @@ struct ReviewView: View {
 
     private func emit() {
         guard let project = library.project(projectID) else { return }
+        // Revisado quer dizer sem pergunta em aberto.
+        guard room.beams?.contains(where: { $0.status == .pending }) != true else { error = FloorPlanError.pendingBeams.localizedDescription; return }
         room.reviewedAt = Date()
         library.upsert(room, in: projectID)
         do {
