@@ -161,6 +161,8 @@ struct WallBody {
 /// Espessura e contorno de cada parede, na ordem de `rooms` e das paredes de cada um. Os cômodos têm de estar nas mesmas coordenadas.
 /// Duas faces frente a frente, com 5 a 40 cm de vazio, são a mesma parede vista dos dois lados: o vazio é a espessura medida.
 func wallBodies(_ rooms: [Room]) -> [[WallBody]] {
+    /// O valor assumido no encaixe só vale enquanto o cômodo está onde o encaixe o pôs. Arrastado, manda o vazio.
+    func known(_ w: Wall, _ gap: Double) -> Measure? { w.thickness.flatMap { $0.origin != .deduced || abs($0.value - gap) < 0.005 ? $0 : nil } }
     let faces = rooms.flatMap { r in r.walls.filter { $0.length.value > 0.01 }.map { (wall: $0, inward: r.inward($0)) } }
     var bodies = rooms.map { room in room.walls.map { w -> WallBody in
         let length = w.length.value
@@ -173,17 +175,19 @@ func wallBodies(_ rooms: [Room]) -> [[WallBody]] {
             let p = w.start + d * (from + to) / 2, gap = simd_dot(o.wall.start + o.wall.direction * simd_dot(p - o.wall.start, o.wall.direction) - p, out)
             guard gap > 0.05 - 1e-6, gap < 0.4 + 1e-6 else { return nil }
             // As paredes laterais do vizinho também encostam nesta: o trecho dividido passa um pouco dele.
-            return (max(0, from - Wall.standardThickness), min(length, to + Wall.standardThickness), to - from, w.thickness ?? o.wall.thickness ?? Measure(gap, .measured), gap)
+            return (max(0, from - Wall.standardThickness), min(length, to + Wall.standardThickness), to - from, known(w, gap) ?? known(o.wall, gap) ?? Measure(gap, .measured), gap)
         }.sorted { $0.gap < $1.gap }
         let alone = w.thickness ?? Measure(Wall.standardThickness, .deduced)
-        var pieces: [(from: Double, to: Double, depth: Double, through: Double)] = []
+        var pieces: [(from: Double, to: Double, depth: Double, through: Double)] = [], covered = 0.0
         let stops = ([0, length] + behind.flatMap { [$0.from, $0.to] }).sorted()
         for (a, b) in zip(stops, stops.dropFirst()) where b - a > 1e-6 {
             let other = behind.first { $0.from < (a + b) / 2 && $0.to > (a + b) / 2 }
+            if other != nil { covered += b - a }
             let through = other.map { min($0.thickness.value, $0.gap) } ?? alone.value, depth = other == nil ? through : through / 2
             if let last = pieces.last, last.depth == depth, last.through == through { pieces[pieces.count - 1].to = b } else { pieces.append((a, b, depth, through)) }
         }
-        return WallBody(thickness: behind.max { $0.overlap < $1.overlap }?.thickness ?? alone, outward: out, pieces: pieces)
+        // Um vizinho atrás de só um pedaço não diz a espessura da parede inteira.
+        return WallBody(thickness: (covered > 0.8 * length ? behind.max { $0.overlap < $1.overlap }?.thickness : nil) ?? alone, outward: out, pieces: pieces)
     } }
     for (r, room) in rooms.enumerated() {
         for (i, w) in room.walls.enumerated() where w.length.value > 0.01 {

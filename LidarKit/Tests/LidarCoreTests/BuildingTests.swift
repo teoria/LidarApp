@@ -83,7 +83,8 @@ private func area(_ path: CGPath) -> Double {
     // Duas faces frente a frente: o vazio é medido, e cada cômodo desenha metade.
     let floor = sampleBuilding().floors[0], rooms = floor.placedRooms
     bodies = wallBodies(rooms)
-    #expect(bodies[0][0].thickness.origin == .measured && abs(bodies[0][0].thickness.value - 0.15) < 1e-9)
+    // O quarto cobre metade da parede da sala: ela inteira não foi medida.
+    #expect(bodies[0][0].thickness.origin == .deduced)
     #expect(abs(bodies[0][0].piece(at: 1).depth - 0.075) < 1e-9 && abs(bodies[0][0].piece(at: 3.9).depth - 0.15) < 1e-9)
     #expect(bodies[0][1].thickness.origin == .deduced)
     let parts = bodies.joined().reduce(0) { $0 + abs(signedArea($1.footprint)) }
@@ -101,8 +102,11 @@ private func area(_ path: CGPath) -> Double {
 @Test func thicknessReachesSingleRoomSheets() throws {
     var project = sampleBuilding()
     let sala = project.floors[0].rooms[0]
-    // A folha só da sala também usa o vazio até o quarto.
-    #expect(project.measuringWalls(of: sala).walls.map { $0.thickness?.origin } == [.measured, nil, nil, nil])
+    // Quarto deslizado até ficar todo atrás da sala: a folha só dele usa o vazio medido. A da sala não, porque sobra parede.
+    var slid = project
+    slid.floors[0].rooms[1].placement!.translation += SIMD3(project.floors[0].placedRooms[0].walls[0].direction, 0)
+    #expect(slid.measuringWalls(of: slid.floors[0].rooms[1]).walls.compactMap { $0.thickness?.origin } == [.measured])
+    #expect(project.measuringWalls(of: sala).walls.allSatisfy { $0.thickness == nil })
     // Encaixe com o valor padrão não vira medida.
     project.floors[0].rooms[1].placement = nil
     let quarto = project.floors[0].rooms[1]
@@ -111,6 +115,13 @@ private func area(_ path: CGPath) -> Double {
     #expect(project.floors[0].rooms[1].placement != nil && project.measuringWalls(of: sala).walls[0].thickness == nil)
     let bodies = wallBodies(project.floors[0].placedRooms)
     #expect(bodies[0][0].thickness.origin == .deduced && abs(bodies[0][0].piece(at: 1).depth - 0.075) < 1e-9)
+
+    // Arrastado 10 cm para longe, o valor assumido no encaixe deixa de valer: manda o vazio.
+    var dragged = project
+    let a = dragged.floors[0].placedRooms[0]
+    let away = a.inward(a.walls[0]) * -0.1
+    dragged.floors[0].rooms[1].placement!.translation += SIMD3(away, 0)
+    #expect(abs(wallBodies(dragged.floors[0].placedRooms)[0][0].piece(at: 1).depth - 0.125) < 1e-6)
 
     let dxf = try #require(String(data: DXF.render(project: project, floor: project.floors[0]), encoding: .windowsCP1252))
     #expect(dxf.contains("8\r\nPAREDES-EXTERNA") && dxf.contains("15 cm assumida"))

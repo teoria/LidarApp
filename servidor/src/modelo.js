@@ -145,6 +145,8 @@ const PADRAO = 0.15, TRES_GRAUS = Math.cos(3 * Math.PI / 180)
  * É o `wallBodies` do Swift. `trechos`: `fundo` é o que este cômodo desenha, `outra` vai até a outra face, `junto` diz que o vizinho completa o resto.
  */
 export function corpos(comodos) {
+  // O valor assumido no encaixe só vale enquanto o cômodo está onde o encaixe o pôs. Arrastado, manda o vazio.
+  const sabida = (w, vazio) => w.thickness && (w.thickness.origin !== 'deduzido' || Math.abs(w.thickness.value - vazio) < 0.005) ? w.thickness : undefined
   const faces = comodos.flatMap(r => r.walls.filter(w => comprimento(w) > 0.01).map(w => ({ w, d: direcao(w), fora: paraFora(r, w) })))
   const saida = new Map()
   for (const r of comodos) for (const w of r.walls) {
@@ -158,19 +160,22 @@ export function corpos(comodos) {
       const p = naParede(w, (de + ate) / 2), pe = mais(o.w.start, vezes(o.d, escalar(menos(p, o.w.start), o.d))), vazio = escalar(menos(pe, p), fora)
       if (vazio <= 0.05 - 1e-6 || vazio >= 0.4 + 1e-6) continue
       // As paredes laterais do vizinho também encostam nesta: o trecho dividido passa um pouco dele.
-      atras.push({ de: Math.max(0, de - PADRAO), ate: Math.min(l, ate + PADRAO), sobra: ate - de, vazio, espessura: w.thickness ?? o.w.thickness ?? medida(vazio, 'medido') })
+      atras.push({ de: Math.max(0, de - PADRAO), ate: Math.min(l, ate + PADRAO), sobra: ate - de, vazio, espessura: sabida(w, vazio) ?? sabida(o.w, vazio) ?? medida(vazio, 'medido') })
     }
     atras.sort((x, y) => x.vazio - y.vazio)
+    let coberto = 0
     const trechos = [], cortes = [0, l, ...atras.flatMap(x => [x.de, x.ate])].sort((x, y) => x - y)
     for (let i = 1; i < cortes.length; i++) {
       const [de, ate] = [cortes[i - 1], cortes[i]]
       if (ate - de <= 1e-6) continue
       const outro = atras.find(x => x.de < (de + ate) / 2 && x.ate > (de + ate) / 2), outra = outro ? Math.min(outro.espessura.value, outro.vazio) : so.value
+      if (outro) coberto += ate - de
       const t = { de, ate, outra, fundo: outro ? outra / 2 : outra, junto: Boolean(outro) && outro.vazio - outra < 0.005, origem: (outro?.espessura ?? so).origin }, antes = trechos.at(-1)
       if (antes && antes.fundo === t.fundo && antes.outra === t.outra && antes.junto === t.junto && antes.origem === t.origem) antes.ate = ate
       else trechos.push(t)
     }
-    saida.set(w, { espessura: atras.length ? atras.reduce((x, y) => y.sobra > x.sobra ? y : x).espessura : so, fora, trechos })
+    // Um vizinho atrás de só um pedaço não diz a espessura da parede inteira.
+    saida.set(w, { espessura: coberto > 0.8 * l ? atras.reduce((x, y) => y.sobra > x.sobra ? y : x).espessura : so, fora, trechos })
   }
   for (const r of comodos) for (const w of r.walls) {
     const c = saida.get(w)

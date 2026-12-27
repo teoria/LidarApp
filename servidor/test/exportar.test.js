@@ -68,17 +68,25 @@ test('espessura: padrão, digitada e a do vazio entre cômodos', () => {
   assert.deepEqual(esquerda.espessura, { value: 0.15, origin: 'deduzido' })
   assert.deepEqual(direita.espessura, { value: 0.2, origin: 'manual' })
   // O quarto cobre a sala até 2 m; mais 15 cm da parede lateral dele, o trecho é dividido. O resto é inteiro.
-  perto(porta.espessura.value, 0.15)
-  assert.equal(porta.espessura.origin, 'medido')
+  // O quarto cobre metade da parede da sala: ela inteira não foi medida.
+  assert.equal(porta.espessura.origin, 'deduzido')
+  const frente = [comodo([[0, 0], [3, 0], [3, 2], [0, 2]]), comodo([[0, 2.2], [3, 2.2], [3, 4], [0, 4]])]
+  assert.deepEqual(corpos(frente).get(frente[0].walls[2]).espessura.origin, 'medido')
   assert.deepEqual(porta.trechos.map(t => [t.de, t.ate, t.fundo, t.junto, t.origem].map(v => typeof v === 'number' ? Number(v.toFixed(4)) : v)), [[0, 2.15, 0.075, true, 'medido'], [2.15, 4, 0.15, false, 'deduzido']])
   perto(areaDe(porta.planta), 2.15 * 0.075 + 0.15 * 0.075 / 2 + 1.85 * 0.15 + 0.2 * 0.15 / 2)
   const afastar = (k, giro = 0) => { const p = casa(), r = p.floors[0].rooms[1]; r.placement.translation[1] -= k; r.placement.yaw += giro; const x = terreo(p); return corpos(x).get(x[0].walls[0]) }
-  perto(afastar(0.1).espessura.value, 0.25)
+  perto(afastar(0.1).trechos[0].outra, 0.25)
   perto(afastar(0.1).trechos[0].fundo, 0.125)
   for (const longe of [afastar(0.3), afastar(-0.12), afastar(0, 5 * Math.PI / 180)]) assert.deepEqual(longe.trechos.map(t => t.fundo), [0.15], 'longe, colado ou torto: não é a mesma parede')
   // Encaixe com o valor padrão chega do app como dedução e continua sendo.
   sala.walls[0].thickness = { value: 0.15, origin: 'deduzido' }
   assert.equal(corpos([sala, quarto]).get(sala.walls[0]).espessura.origin, 'deduzido')
+  // Arrastado depois do encaixe, o valor assumido deixa de valer: manda o vazio.
+  const longe = casa()
+  longe.floors[0].rooms[0].walls[0].thickness = { value: 0.15, origin: 'deduzido' }
+  longe.floors[0].rooms[1].placement.translation[1] -= 0.1
+  const y = terreo(longe)
+  perto(corpos(y).get(y[0].walls[0]).trechos[0].outra, 0.25)
 })
 
 test('cantos em esquadria, cômodo em L e pilar', () => {
