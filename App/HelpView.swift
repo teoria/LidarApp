@@ -340,7 +340,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             HelpSection(title: "Bom saber", items: [
                 HelpItem(title: "As linhas brancas são só um esboço", icon: "scribble", text: "Elas aparecem ao vivo para guiar você. A medida final é calculada com a profundidade do LiDAR depois de Finalizar."),
                 HelpItem(title: "Que precisão esperar", icon: "ruler", text: "De 1 a 2 cm num scan bem feito. Medida para móvel sob medida, vidro ou pedra deve ser confirmada com a trena."),
-                HelpItem(title: "Tudo fica no aparelho", icon: "lock", text: "Nada é enviado sem você compartilhar."),
+                HelpItem(title: "Tudo fica no aparelho", icon: "lock", text: "Nada é enviado sem você compartilhar ou tocar em Enviar, na tela Site. A gravação e as fotos nunca sobem para o site."),
             ]),
         ]
         case .escanear: [
@@ -506,6 +506,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "Planilha de quantitativos", icon: "tablecells", text: "Áreas de piso, forro e parede, e metros de rodapé."),
                 HelpItem(title: "Relatório de vistoria", icon: "doc.text.image", text: "Junta as medidas, o que falta conferir, as fotos e as suas Observações."),
                 HelpItem(title: "Modelo IFC para BIM", icon: "cube", text: "O projeto em 3D para programas de arquitetura."),
+                HelpItem(title: "Link para o cliente", icon: "globe", text: "Em Site e link do cliente, envie o projeto e crie no site um link com validade. O cliente vê as plantas no navegador, sem o endereço nem as observações."),
             ]),
             HelpSection(title: "Ao entregar", items: [
                 HelpItem(title: "Avise sobre o asterisco", icon: "asterisk", text: "Diga ao cliente que medida com * precisa ser conferida no local antes da compra ou da obra."),

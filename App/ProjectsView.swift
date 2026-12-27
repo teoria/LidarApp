@@ -97,6 +97,7 @@ struct ProjectView: View {
                     Section("Entregar") {
                         NavigationLink { DocumentsView(projectID: projectID) } label: { Label("Documentos", systemImage: "doc.on.doc") }
                         NavigationLink { SheetStyleView(projectID: projectID) } label: { Label("Prancha e responsável", systemImage: "signature") }
+                        NavigationLink { SiteView(projectID: projectID) } label: { Label("Site e link do cliente", systemImage: "globe") }
                     }
                 }
                 if !recoverable.isEmpty {

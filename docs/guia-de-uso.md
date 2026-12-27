@@ -27,7 +27,7 @@ O app mede cômodos com o LiDAR do iPhone Pro (12 Pro ou mais novo) ou do iPad P
 
 **Que precisão esperar.** De 1 a 2 cm num scan bem feito. Confirme com a trena toda medida que vai virar móvel sob medida, vidro ou pedra.
 
-**Tudo fica no aparelho.** Nada é enviado sem você compartilhar.
+**Tudo fica no aparelho.** Nada é enviado sem você compartilhar ou tocar em **Enviar projeto**, na tela **Site e link do cliente**. A gravação e as fotos nunca sobem para o site.
 
 ## 2. Como escanear bem
 
@@ -308,6 +308,17 @@ Antes de emitir:
 | Planilha de quantitativos | Áreas de piso, forro e parede, e metros de rodapé |
 | Relatório de vistoria | Medidas, o que falta conferir, fotos e observações |
 | Modelo IFC para BIM | O projeto em 3D, para programas de arquitetura |
+
+### Site e link do cliente
+
+O site guarda o projeto e cria um link para o cliente ver as plantas no navegador, sem instalar nada. Ele ainda precisa ser colocado no ar por quem cuida do servidor: veja [servidor/README.md](../servidor/README.md).
+
+1. Crie a conta no próprio site.
+2. No projeto, abra **Site e link do cliente**, digite o endereço, o e-mail e a senha, e toque em **Entrar**.
+3. Toque em **Enviar projeto**. Sobem a planta, as medidas, os pontos elétricos, as observações, o endereço e os dados da prancha. A gravação e as fotos ficam no aparelho.
+4. Toque em **Abrir no site e criar link para o cliente** e escolha a validade: 7, 30 ou 90 dias. Copie o link na hora, porque ele aparece uma vez só.
+
+O cliente não vê o endereço, as observações nem os dados da prancha. O link só abre depois da revisão de todos os cômodos.
 
 Ao entregar, explique o asterisco: medida com `*` precisa ser conferida no local antes da compra ou da obra.
 
