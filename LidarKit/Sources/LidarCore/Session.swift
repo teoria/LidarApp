@@ -22,6 +22,10 @@ public struct SessionManifest: Codable, Sendable {
     public var policy: RecordingPolicy
     /// Cômodo que esta gravação completa. Vazio num scan novo.
     public var continues: Room.ID?
+    /// Cômodo em cujo mapa o aparelho se localizou antes deste scan: os dois usam as mesmas coordenadas.
+    public var near: Room.ID?
+    /// Andar em que o cômodo entra. Vazio nas gravações antigas, que são do primeiro.
+    public var floor: Floor.ID?
     public init(device: String, systemVersion: String, appVersion: String, policy: RecordingPolicy = .init()) {
         self.device = device
         self.systemVersion = systemVersion

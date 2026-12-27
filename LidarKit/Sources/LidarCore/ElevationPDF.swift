@@ -7,33 +7,25 @@ extension FloorPlanPDF {
     public static func renderElevations(project: Project, room: Room, date: Date = Date(), preview: Bool = false,
                                         photo: (UUID) -> CGImage? = { _ in nil }) throws -> Data {
         let points = room.electricalPoints.filter { $0.status != .rejected }
-        guard preview || (room.reviewedAt != nil && points.allSatisfy { $0.status == .confirmed }) else { throw FloorPlanError.notReviewed }
+        if !preview {
+            guard room.reviewedAt != nil else { throw FloorPlanError.notReviewed }
+            guard room.pointsAreConfirmed else { throw FloorPlanError.pendingPoints }
+        }
         let walls = room.outline.filter { $0.length.value > 0.05 }, height = room.ceilingHeight
         guard let longest = walls.map(\.length.value).max(), height.value > 0 else { throw FloorPlanError.nothingToDraw }
-        let data = NSMutableData()
-        var box = CGRect(origin: .zero, size: page)
-        guard let consumer = CGDataConsumer(data: data),
-              let c = CGContext(consumer: consumer, mediaBox: &box, [kCGPDFContextTitle: "Elevações: \(room.name)", kCGPDFContextCreator: "LidarApp"] as CFDictionary) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let sheet = CGRect(x: 7 * mm, y: 7 * mm, width: page.width - 14 * mm, height: page.height - 14 * mm)
-        let block = CGRect(x: sheet.maxX - 66 * mm, y: sheet.minY, width: 66 * mm, height: sheet.height)
-        let area = CGRect(x: sheet.minX, y: sheet.minY, width: block.minX - sheet.minX, height: sheet.height).insetBy(dx: 18 * mm, dy: 24 * mm)
+        let style = project.sheet ?? SheetStyle()
+        let (data, c) = try document("Elevações: \(room.name)", style.page)
         // Mesma escala em todas as folhas, para comparar uma parede com a outra.
-        let scale = scales.first { longest * 1000 / Double($0) * mm <= area.width && height.value * 1000 / Double($0) * mm <= area.height } ?? scales.last!
-        let k = 1000 / Double(scale) * mm
         let tags = tagged(room.openings)
 
         for wall in walls {
+            c.beginPDFPage(nil)
+            let (sheet, block, area) = Self.frame(style, margin: 24, c)
+            let scale = style.fitting(SIMD2(longest, height.value), in: area.size), k = 1000 / Double(scale) * mm
             let length = wall.length.value, index = room.walls.firstIndex { $0.id == wall.id }!
             let frame = CGRect(x: area.midX - length * k / 2, y: area.midY - height.value * k / 2, width: length * k, height: height.value * k)
             // De dentro, o fim da parede fica à esquerda.
             func at(_ along: Double, _ y: Double) -> CGPoint { CGPoint(x: frame.minX + (length - along) * k, y: frame.minY + y * k) }
-            c.beginPDFPage(nil)
-            c.setStrokeColor(black)
-            c.setLineWidth(1)
-            c.stroke(sheet)
-            c.stroke(block)
 
             let picture = photo(wall.id)
             if let picture {
@@ -103,10 +95,9 @@ extension FloorPlanPDF {
             }
             row("ELEVAÇÃO \(wallTag(index))", 13, bold: true, gap: 8)
             row(project.name, 10, bold: true)
-            if !project.address.isEmpty { row(project.address) }
+            for line in identity(project, style, date) { row(line) }
             row("Cômodo: \(room.name)")
-            row("Data: \(day(date))")
-            row("Escala 1:\(scale) em A4. Cotas em metros.")
+            row("Escala 1:\(scale) em \(style.paper.rawValue). Cotas em metros.")
             row("Vista de dentro do cômodo.", gap: 10)
             if !own.isEmpty {
                 row("Pontos elétricos", bold: true)
@@ -124,7 +115,7 @@ extension FloorPlanPDF {
 
             Mostra só o que é visível. Não representa fiação, tubulação nem estrutura embutida. Não use este desenho para decidir onde furar, cortar ou demolir. A responsabilidade técnica é do profissional que assina.
             """, CGRect(x: x, y: block.minY + 3 * mm, width: width, height: 45 * mm), c)
-            if preview { text("PRÉVIA, NÃO REVISADA", CGPoint(x: sheet.minX + 4 * mm, y: sheet.minY + 4 * mm), 10, bold: true, color: deducedColor, c) }
+            if preview { previewStamp(sheet, c) }
             c.endPDFPage()
         }
         c.closePDF()
@@ -132,7 +123,7 @@ extension FloorPlanPDF {
     }
 
     /// Texto centrado sobre fundo claro, legível em cima da foto.
-    private static func plate(_ s: String, _ p: CGPoint, _ size: CGFloat, _ ink: CGColor, _ c: CGContext) {
+    static func plate(_ s: String, _ p: CGPoint, _ size: CGFloat, _ ink: CGColor, _ c: CGContext) {
         let width = textWidth(s, size) + 4
         c.setFillColor(CGColor(gray: 1, alpha: 0.85))
         c.fill(CGRect(x: p.x - width / 2, y: p.y - 2, width: width, height: size + 2))
@@ -140,7 +131,7 @@ extension FloorPlanPDF {
     }
 
     /// Cota horizontal ou vertical com o valor no meio. Trecho estreito leva o texto para baixo da linha.
-    private static func tie(_ a: CGPoint, _ b: CGPoint, _ value: String, _ ink: CGColor, _ c: CGContext) {
+    static func tie(_ a: CGPoint, _ b: CGPoint, _ value: String, _ ink: CGColor, _ c: CGContext) {
         c.setStrokeColor(gray)
         c.setLineWidth(0.4)
         c.strokeLineSegments(between: [a, b])

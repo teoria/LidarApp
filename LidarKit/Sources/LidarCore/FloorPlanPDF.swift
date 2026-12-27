@@ -4,10 +4,12 @@ import Foundation
 import simd
 
 public enum FloorPlanError: LocalizedError {
-    case notReviewed, nothingToDraw
+    case notReviewed, nothingToDraw, pendingPoints, notPlaced
     public var errorDescription: String? {
         switch self {
         case .notReviewed: "Revise o cômodo antes de emitir a planta."
+        case .pendingPoints: "Há pontos elétricos a confirmar. Confirme ou descarte cada um na revisão."
+        case .notPlaced: "Posicione os cômodos na planta do andar antes de emitir."
         case .nothingToDraw: "Não há paredes para desenhar."
         }
     }
@@ -19,86 +21,144 @@ public func metres(_ v: Double) -> String {
     String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), v).replacingOccurrences(of: ".", with: ",")
 }
 
-/// Planta baixa cotada em A4 paisagem, vetorial. Só CoreGraphics e CoreText, para rodar igual no aparelho e no Mac.
+/// Pranchas vetoriais em paisagem. Só CoreGraphics e CoreText, para rodar igual no aparelho e no Mac.
 public struct FloorPlanPDF {
-    public enum Sheet: Sendable { case dimensions, electrical }
+    public enum Sheet: Sendable {
+        case dimensions, electrical, ceiling
+        var title: String { switch self { case .dimensions: "PLANTA BAIXA"; case .electrical: "PONTOS ELÉTRICOS"; case .ceiling: "PLANTA DE FORRO" } }
+    }
     static let scales = [20, 25, 50, 75, 100, 125, 200, 250, 500]
     static let mm = 72 / 25.4
-    static let page = CGSize(width: 297 * mm, height: 210 * mm)
     static let deducedColor = CGColor(srgbRed: 0.72, green: 0.33, blue: 0, alpha: 1)
     static let black = CGColor(gray: 0, alpha: 1), gray = CGColor(gray: 0.45, alpha: 1)
 
-    /// `preview` marca a folha como prévia, dá letra às paredes e dispensa a revisão. Não serve para entrega.
+    /// Planta de um cômodo. `preview` marca a folha como prévia, dá letra às paredes e dispensa a revisão. Não serve para entrega.
     public static func render(project: Project, room: Room, sheet kind: Sheet = .dimensions, date: Date = Date(), preview: Bool = false) throws -> Data {
-        let points = room.electricalPoints.filter { $0.status != .rejected }
-        guard preview || (room.reviewedAt != nil && (kind == .dimensions || points.allSatisfy { $0.status == .confirmed })) else { throw FloorPlanError.notReviewed }
-        guard let longest = room.walls.max(by: { $0.length.value < $1.length.value }), longest.length.value > 0 else {
+        try render(project, [room], floor: nil, kind, date, preview)
+    }
+
+    /// Planta única do andar, com os cômodos já posicionados.
+    public static func render(project: Project, floor: Floor, sheet kind: Sheet = .dimensions, date: Date = Date(), preview: Bool = false) throws -> Data {
+        guard !floor.placedRooms.isEmpty else { throw FloorPlanError.notPlaced }
+        return try render(project, floor.placedRooms, floor: floor, kind, date, preview)
+    }
+
+    private static func render(_ project: Project, _ rooms: [Room], floor: Floor?, _ kind: Sheet, _ date: Date, _ preview: Bool) throws -> Data {
+        if !preview {
+            guard rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
+            guard kind == .dimensions || rooms.allSatisfy(\.pointsAreConfirmed) else { throw FloorPlanError.pendingPoints }
+        }
+        let walls = rooms.flatMap(\.walls)
+        guard let longest = walls.max(by: { $0.length.value < $1.length.value }), longest.length.value > 0 else {
             throw FloorPlanError.nothingToDraw
         }
-        let data = NSMutableData()
-        var box = CGRect(origin: .zero, size: page)
-        let info = [kCGPDFContextTitle: "\(kind == .dimensions ? "Planta baixa" : "Pontos elétricos"): \(room.name)", kCGPDFContextCreator: "LidarApp"] as CFDictionary
-        guard let consumer = CGDataConsumer(data: data), let c = CGContext(consumer: consumer, mediaBox: &box, info) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        let style = project.sheet ?? SheetStyle(), subject = floor?.name ?? rooms[0].name
+        let (data, c) = try document("\(kind.title.capitalized(with: Locale(identifier: "pt_BR"))): \(subject)", style.page)
         c.beginPDFPage(nil)
 
         // A parede mais longa fica na horizontal.
         let d = longest.direction
         func turned(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * d.x + p.y * d.y, -p.x * d.y + p.y * d.x) }
-        let ends = room.walls.flatMap { [turned($0.start), turned($0.end)] }
+        let ends = walls.flatMap { [turned($0.start), turned($0.end)] }
         let low = ends.reduce(ends[0], simd_min), high = ends.reduce(ends[0], simd_max)
-        let size = high - low
-
-        let sheet = CGRect(x: 7 * mm, y: 7 * mm, width: page.width - 14 * mm, height: page.height - 14 * mm)
-        let block = CGRect(x: sheet.maxX - 66 * mm, y: sheet.minY, width: 66 * mm, height: sheet.height)
-        let area = CGRect(x: sheet.minX, y: sheet.minY, width: block.minX - sheet.minX, height: sheet.height).insetBy(dx: 18 * mm, dy: 18 * mm)
-        let scale = scales.first { s in
-            size.x * 1000 / Double(s) * mm <= area.width && size.y * 1000 / Double(s) * mm <= area.height
-        } ?? scales.last!
-        let k = 1000 / Double(scale) * mm
+        let (sheet, block, area) = frame(style, c)
+        let scale = style.fitting(high - low, in: area.size), k = 1000 / Double(scale) * mm
         func at(_ p: SIMD2<Double>) -> CGPoint {
             let q = turned(p) - (low + high) / 2
             return CGPoint(x: area.midX + q.x * k, y: area.midY + q.y * k)
         }
 
-        c.setStrokeColor(black)
-        c.setLineWidth(1)
-        c.stroke(sheet)
-        c.stroke(block)
-
-        for wall in room.walls { draw(wall, room, at, c, electrical: kind == .electrical) }
-        if kind == .dimensions { for wall in room.walls { dimension(wall, at, c) } }
-        let tags = tagged(room.openings)
-        if kind == .dimensions { for (tag, o) in tags { if let w = room.walls.first(where: { $0.id == o.wallID }) { label(tag, o, w, at, c) } } }
-        else { for point in points { draw(point, room, at, c) } }
+        // Numeração única na folha. Cada vão fica com o cômodo dele: identificadores podem se repetir entre cômodos.
+        var tags: [(String, Opening)] = [], next = 0
+        let numbered = tagged(rooms.flatMap(\.openings))
+        for room in rooms {
+            let own = Array(numbered[next..<next + room.openings.count])
+            next += own.count
+            tags += own
+            for wall in room.walls { draw(wall, room, at, c, kind) }
+            switch kind {
+            case .dimensions:
+                for wall in room.walls { if floor == nil { dimension(wall, at, c) } else { along(wall, room, metres(wall.length), 6.5, color(wall.lengthOrigin), at, c) } }
+                for (tag, o) in own { if let w = room.walls.first(where: { $0.id == o.wallID }) { label(tag, o, w, at, c) } }
+            case .electrical:
+                for point in room.electricalPoints where point.status != .rejected { draw(point, room, at, c) }
+            case .ceiling:
+                for point in room.electricalPoints where point.status != .rejected && point.wallID == nil {
+                    draw(point, room, at, c)
+                    offsets(point, room, at, c)
+                }
+            }
+            if kind == .electrical, floor == nil { continue }
+            if kind == .ceiling {
+                // Encostado na parede: o meio do cômodo é das luzes.
+                if let wall = room.walls.max(by: { $0.length.value < $1.length.value }) {
+                    along(wall, room, "\(room.name)  PD \(metres(room.ceilingHeight))\(room.hasPlasterCeiling == true ? "  gesso" : "")", 7.5, black, at, c)
+                }
+                continue
+            }
+            let p = at(room.isClosed ? interiorPoint(room.outline.map(\.start)) : room.walls.reduce(.zero) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, room.walls.count)))
+            if room.isClosed || floor != nil { text(room.name, p.offset(0, 5), floor == nil ? 11 : 9, bold: true, align: 0.5, width: 60 * mm, c) }
+            if kind != .electrical, let area = room.area {
+                text("A = \(metres(area)) m²", p.offset(0, -7), 9, color: color(area.origin), align: 0.5, c)
+                text("PD = \(metres(room.ceilingHeight)) m", p.offset(0, -18), 9, color: color(room.ceilingHeight.origin), align: 0.5, c)
+            }
+        }
 
         if preview {
-            for (i, w) in room.walls.enumerated() {
-                let p = at(w.start + w.direction * w.length.value * 0.2), n = normal(at(w.start), at(w.end))
-                text(wallTag(i), p.offset(n.x * 9, n.y * 9 - 3), 9, bold: true, color: gray, align: 0.5, c)
+            if floor == nil {
+                for (i, w) in walls.enumerated() {
+                    let p = at(w.start + w.direction * w.length.value * 0.2), n = normal(at(w.start), at(w.end))
+                    text(wallTag(i), p.offset(n.x * 9, n.y * 9 - 3), 9, bold: true, color: gray, align: 0.5, c)
+                }
             }
-            text("PRÉVIA, NÃO REVISADA", CGPoint(x: sheet.minX + 4 * mm, y: sheet.minY + 4 * mm), 10, bold: true, color: deducedColor, c)
+            previewStamp(sheet, c)
         }
-        if kind == .dimensions, let area = room.area {
-            let p = at(interiorPoint(room.outline.map(\.start)))
-            text(room.name, p.offset(0, 5), 11, bold: true, align: 0.5, width: 60 * mm, c)
-            text("A = \(metres(area)) m²", p.offset(0, -7), 9, color: color(area.origin), align: 0.5, c)
-            text("PD = \(metres(room.ceilingHeight)) m", p.offset(0, -18), 9, color: color(room.ceilingHeight.origin), align: 0.5, c)
-        }
-        titleBlock(block, project, room, kind, tags, points, scale, date, c)
+        titleBlock(block, project, rooms, floor, kind, tags, scale, style, date, c)
         c.endPDFPage()
         c.closePDF()
         return data as Data
     }
 
+    // MARK: Folha
+
+    static func document(_ title: String, _ page: CGSize) throws -> (NSMutableData, CGContext) {
+        let data = NSMutableData()
+        var box = CGRect(origin: .zero, size: page)
+        let info = [kCGPDFContextTitle: title, kCGPDFContextCreator: "LidarApp"] as CFDictionary
+        guard let consumer = CGDataConsumer(data: data), let c = CGContext(consumer: consumer, mediaBox: &box, info) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return (data, c)
+    }
+
+    /// Moldura da folha e do carimbo, e a área livre para o desenho.
+    static func frame(_ style: SheetStyle, margin: CGFloat = 18, _ c: CGContext) -> (sheet: CGRect, block: CGRect, area: CGRect) {
+        let sheet = CGRect(x: 7 * mm, y: 7 * mm, width: style.page.width - 14 * mm, height: style.page.height - 14 * mm)
+        let block = CGRect(x: sheet.maxX - 66 * mm, y: sheet.minY, width: 66 * mm, height: sheet.height)
+        c.setStrokeColor(black)
+        c.setLineWidth(1)
+        c.stroke(sheet)
+        c.stroke(block)
+        return (sheet, block, CGRect(x: sheet.minX, y: sheet.minY, width: block.minX - sheet.minX, height: sheet.height).insetBy(dx: 18 * mm, dy: margin * mm))
+    }
+
+    static func previewStamp(_ sheet: CGRect, _ c: CGContext) {
+        text("PRÉVIA, NÃO REVISADA", CGPoint(x: sheet.minX + 4 * mm, y: sheet.minY + 4 * mm), 10, bold: true, color: deducedColor, c)
+    }
+
+    /// Linhas de projeto e responsável, iguais em toda prancha.
+    static func identity(_ project: Project, _ style: SheetStyle, _ date: Date) -> [String] {
+        [(project.address, ""), (style.client, "Cliente: "), (style.author, "Responsável: "), (style.registry, "Registro: "), (style.number, "Prancha: "), (style.revision, "Revisão: ")]
+            .filter { !$0.0.isEmpty }.map { $0.1 + $0.0 } + ["Data: \(day(date))"]
+    }
+
     // MARK: Desenho
 
-    private static func draw(_ wall: Wall, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext,
-                             electrical: Bool) {
+    private static func draw(_ wall: Wall, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext, _ kind: Sheet) {
+        let electrical = kind == .electrical
         // Na planta de pontos a cor diz se a parede foi verificada, e não a origem da medida.
         let stroke = electrical ? (wall.isElectricallyVerified ? gray : deducedColor) : color(wall.lengthOrigin)
-        let thick: CGFloat = electrical ? 1.2 : 2.2, solid: [CGFloat] = electrical && !wall.isElectricallyVerified ? [6, 3] : []
+        let thick: CGFloat = kind == .dimensions ? 2.2 : 1.2, solid: [CGFloat] = electrical && !wall.isElectricallyVerified ? [6, 3] : []
         let length = wall.length.value, d = wall.direction
         let openings = room.openings.filter { $0.wallID == wall.id }.map { o in
             (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
@@ -149,14 +209,51 @@ public struct FloorPlanPDF {
         c.setLineWidth(1)
         for e in [p, q] { c.strokeLineSegments(between: [e.offset(-2.5, -2.5), e.offset(2.5, 2.5)]) }
 
-        var angle = atan2(b.y - a.y, b.x - a.x)
-        // Leitura da esquerda para a direita, ou de baixo para cima.
-        if angle > .pi / 2 + 0.01 { angle -= .pi } else if angle <= -.pi / 2 + 0.01 { angle += .pi }
         c.saveGState()
         c.translateBy(x: (p.x + q.x) / 2, y: (p.y + q.y) / 2)
-        c.rotate(by: angle)
+        c.rotate(by: reading(a, b))
         text(metres(wall.length), CGPoint(x: 0, y: 2.5), 8.5, color: color(wall.lengthOrigin), align: 0.5, c)
         c.restoreGState()
+    }
+
+    /// Texto junto à parede, por dentro, no maior trecho sem vão. Numa planta de vários cômodos a cota de fora cairia no vizinho.
+    private static func along(_ wall: Wall, _ room: Room, _ s: String, _ size: CGFloat, _ ink: CGColor, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        let length = wall.length.value
+        let holes = room.openings.filter { $0.wallID == wall.id }.map { (max(0, $0.center - $0.width.value / 2), min(length, $0.center + $0.width.value / 2)) }.sorted { $0.0 < $1.0 }
+        var best = (0.0, 0.0), from = 0.0
+        for (a, b) in holes + [(length, length)] {
+            if a - from > best.1 - best.0 { best = (from, a) }
+            from = max(from, b)
+        }
+        let a = at(wall.start + wall.direction * best.0), b = at(wall.start + wall.direction * best.1), n = normal(at(wall.start), at(wall.end))
+        guard hypot(b.x - a.x, b.y - a.y) > textWidth(s, size) + 4 else { return }
+        c.saveGState()
+        c.translateBy(x: (a.x + b.x) / 2 + n.x * 7, y: (a.y + b.y) / 2 + n.y * 7)
+        c.rotate(by: reading(a, b))
+        text(s, CGPoint(x: 0, y: -2.3), size, color: ink, align: 0.5, c)
+        c.restoreGState()
+    }
+
+    /// Ângulo de leitura: da esquerda para a direita, ou de baixo para cima.
+    private static func reading(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let angle = atan2(b.y - a.y, b.x - a.x)
+        return angle > .pi / 2 + 0.01 ? angle - .pi : angle <= -.pi / 2 + 0.01 ? angle + .pi : angle
+    }
+
+    /// Distância de um ponto do teto à parede mais próxima e à mais próxima em ângulo com ela.
+    private static func offsets(_ point: ElectricalPoint, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        let p = point.ceilingPosition
+        // Só paredes de frente para o ponto: a perpendicular cai dentro delas.
+        let feet = room.walls.compactMap { w -> (foot: SIMD2<Double>, distance: Double, direction: SIMD2<Double>)? in
+            let s = simd_dot(p - w.start, w.direction)
+            guard w.length.value > 0.05, s >= 0, s <= w.length.value else { return nil }
+            let foot = w.start + w.direction * s
+            return (foot, simd_distance(foot, p), w.direction)
+        }.sorted { $0.distance < $1.distance }
+        guard let first = feet.first else { return }
+        for f in [first, feet.first { abs(simd_dot($0.direction, first.direction)) < 0.5 }].compactMap({ $0 }) where f.distance > 0.05 {
+            tie(at(p), at(f.foot), metres(Measure(f.distance, point.height.origin == .manual ? .manual : .deduced)), deducedColor, c)
+        }
     }
 
     // MARK: Pontos elétricos
@@ -230,7 +327,7 @@ public struct FloorPlanPDF {
         }
     }
 
-    private static func electricalLegend(_ r: CGRect, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ room: Room,
+    private static func electricalLegend(_ r: CGRect, _ x: CGFloat, _ top: CGFloat, _ width: CGFloat, _ walls: [Wall],
                                          _ points: [ElectricalPoint], _ c: CGContext) {
         var y = top
         text("Legenda", CGPoint(x: x, y: y - 8), 8, bold: true, c)
@@ -254,7 +351,7 @@ public struct FloorPlanPDF {
             text("Em laranja: ponto a confirmar", CGPoint(x: x, y: y), 8, color: deducedColor, width: width, c)
             y -= 14
         }
-        if room.walls.contains(where: { !$0.isElectricallyVerified }) {
+        if walls.contains(where: { !$0.isElectricallyVerified }) {
             c.setStrokeColor(deducedColor)
             c.setLineWidth(1.2)
             c.setLineDash(phase: 0, lengths: [6, 3])
@@ -276,53 +373,77 @@ public struct FloorPlanPDF {
         text(tag, p.offset(n.x * 10, n.y * 10 - 3), 8, bold: true, align: 0.5, c)
     }
 
-    private static func titleBlock(_ r: CGRect, _ project: Project, _ room: Room, _ kind: Sheet, _ tags: [(String, Opening)],
-                                   _ points: [ElectricalPoint], _ scale: Int, _ date: Date, _ c: CGContext) {
+    private static func titleBlock(_ r: CGRect, _ project: Project, _ rooms: [Room], _ floor: Floor?, _ kind: Sheet, _ tags: [(String, Opening)],
+                                   _ scale: Int, _ style: SheetStyle, _ date: Date, _ c: CGContext) {
         let x = r.minX + 4 * mm, width = r.width - 8 * mm
         var y = r.maxY - 7 * mm
         func row(_ s: String, _ size: CGFloat = 8, bold: Bool = false, color: CGColor = black, gap: CGFloat = 4) {
             text(s, CGPoint(x: x, y: y - size), size, bold: bold, color: color, width: width, c)
             y -= size + gap
         }
-        row(kind == .dimensions ? "PLANTA BAIXA" : "PONTOS ELÉTRICOS", 13, bold: true, gap: 8)
+        row(kind.title, 13, bold: true, gap: 8)
         row(project.name, 10, bold: true)
-        if !project.address.isEmpty { row(project.address) }
-        row("Cômodo: \(room.name)")
-        row("Data: \(day(date))")
-        row("Escala 1:\(scale) em A4. \(kind == .dimensions ? "Cotas" : "Alturas") em metros.")
+        for line in identity(project, style, date) { row(line) }
+        row(floor.map { "Andar: \($0.name)" } ?? "Cômodo: \(rooms[0].name)")
+        row("Escala 1:\(scale) em \(style.paper.rawValue). \(kind == .electrical ? "Alturas" : "Cotas") em metros.")
         row("Norte não medido.", gap: 10)
 
-        if kind == .electrical { return electricalLegend(r, x, y, width, room, points, c) }
+        let points = rooms.flatMap(\.electricalPoints).filter { $0.status != .rejected }
+        if kind == .electrical { return electricalLegend(r, x, y, width, rooms.flatMap(\.walls), points, c) }
 
-        if let area = room.area, let perimeter = room.perimeter {
-            row("Área: \(metres(area)) m²", color: color(area.origin))
-            row("Perímetro: \(metres(perimeter)) m", color: color(perimeter.origin))
+        let notesTop = r.minY + 73 * mm
+        /// Linhas que cabem antes das notas; o resto vira "e mais".
+        func list(_ title: String, _ items: [(String, CGColor)]) {
+            guard !items.isEmpty else { return }
+            row(title, bold: true)
+            let room = max(0, Int((y - notesTop - 14) / 12)), shown = items.count <= room ? items.count : max(0, room - 1)
+            for (s, ink) in items.prefix(shown) { row(s, color: ink) }
+            if shown < items.count { row("e mais \(items.count - shown), ver no app") }
+        }
+        if floor != nil {
+            let closed = rooms.compactMap(\.area)
+            if !closed.isEmpty { row("Área útil: \(metres(closed.reduce(0) { $0 + $1.value })) m²", bold: true) }
+            if closed.count < rooms.count { row("\(rooms.count - closed.count) cômodo(s) aberto(s), fora da soma", color: deducedColor) }
+            y -= 6
+            list("Cômodos (área / pé-direito)", rooms.map { room in
+                ("\(room.name)  \(room.area.map { "\(metres($0)) m²" } ?? "aberto") / \(metres(room.ceilingHeight)) m", color(room.area?.origin ?? .deduced))
+            })
+            y -= 6
         } else {
-            row("CÔMODO ABERTO: área não calculada", bold: true, color: deducedColor)
-        }
-        let plaster = room.hasPlasterCeiling == true, moulding = room.mouldingHeight.flatMap { $0 > 0 ? $0 : nil }
-        row("Pé-direito\(plaster ? " até o gesso" : ""): \(metres(room.ceilingHeight)) m", color: color(room.ceilingHeight.origin), gap: plaster || moulding != nil ? 4 : 10)
-        if plaster { row(room.slabHeight.map { "Altura até a laje: \(metres($0)) m" } ?? "Altura até a laje não informada.", gap: moulding != nil ? 4 : 10) }
-        if let moulding { row("Moldura do teto: \(metres(moulding)) m de altura", gap: 10) }
-
-        if !tags.isEmpty {
-            row("Vãos (largura x altura / peitoril)", bold: true)
-            // ponytail: mostra só os vãos que cabem no carimbo; segunda página se um cômodo real passar de 12.
-            for (tag, o) in tags.prefix(12) {
-                row("\(tag)  \(metres(o.width)) x \(metres(o.height))" + (o.kind == .window ? " / \(metres(o.sill))" : ""),
-                    color: color(o.width.origin))
+            let room = rooms[0]
+            if let area = room.area, let perimeter = room.perimeter {
+                row("Área: \(metres(area)) m²", color: color(area.origin))
+                row("Perímetro: \(metres(perimeter)) m", color: color(perimeter.origin))
+            } else {
+                row("CÔMODO ABERTO: área não calculada", bold: true, color: deducedColor)
             }
-            if tags.count > 12 { row("e mais \(tags.count - 12), ver no app") }
+            let plaster = room.hasPlasterCeiling == true
+            row("Pé-direito\(plaster ? " até o gesso" : ""): \(metres(room.ceilingHeight)) m", color: color(room.ceilingHeight.origin))
+            if plaster { row(room.slabHeight.map { "Altura até a laje: \(metres($0)) m" } ?? "Altura até a laje não informada.") }
+            if let m = room.mouldingHeight, m > 0 { row("Moldura do teto: \(metres(m)) m de altura") }
+            y -= 6
+        }
+        if kind == .ceiling {
+            let onCeiling = points.filter { $0.wallID == nil }
+            list("Pontos no teto", ElectricalPoint.Kind.allCases.compactMap { k in
+                let n = onCeiling.filter { $0.kind == k }.count
+                return n > 0 ? ("\(n)  \(k.name)", black) : nil
+            })
+            if onCeiling.isEmpty { row("Nenhum ponto marcado no teto.") }
+        } else {
+            list("Vãos (largura x altura / peitoril)", tags.map { tag, o in
+                ("\(tag)  \(metres(o.width)) x \(metres(o.height))" + (o.kind == .window ? " / \(metres(o.sill))" : ""), color(o.width.origin))
+            })
         }
 
-        y = r.minY + 73 * mm
+        y = notesTop
         row("Origem das medidas", bold: true)
         row("4,20   medido pelo LiDAR ou digitado")
         row("4,20*  deduzido, conferir em campo", color: deducedColor, gap: 8)
         let notes = """
-        Erro esperado de 1 a 2 cm. Confira com trena as medidas críticas, como marcenaria e esquadrias.
+        Erro esperado de 1 a 2 cm\(floor == nil ? "" : " dentro de cada cômodo; entre cômodos pode ser maior"). Confira com trena as medidas críticas, como marcenaria e esquadrias.
 
-        O desenho mostra a face interna das paredes. A espessura não foi medida. O sentido de abertura das portas não é informado.
+        \(kind == .ceiling ? "O teto é representado plano. O que há acima do forro não foi medido." : "O desenho mostra a face interna das paredes. A espessura não foi medida. O sentido de abertura das portas não é informado.")
 
         Este desenho não representa fiação, tubulação nem estrutura embutida. A responsabilidade técnica é do profissional que assina.
         """
@@ -366,7 +487,7 @@ public struct FloorPlanPDF {
     static func color(_ origin: Origin) -> CGColor { origin == .deduced ? deducedColor : black }
 
     /// Normal à esquerda de a→b: para dentro do cômodo.
-    private static func normal(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+    static func normal(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
         let l = max(hypot(b.x - a.x, b.y - a.y), .leastNonzeroMagnitude)
         return CGPoint(x: -(b.y - a.y) / l, y: (b.x - a.x) / l)
     }
@@ -386,7 +507,7 @@ public struct FloorPlanPDF {
     }
 }
 
-private extension CGPoint {
+extension CGPoint {
     func offset(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint { CGPoint(x: x + dx, y: y + dy) }
 }
 

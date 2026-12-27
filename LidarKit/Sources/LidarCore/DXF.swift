@@ -9,10 +9,18 @@ public enum DXF {
         ("COTAS", 1, false), ("COTAS-DEDUZIDAS", 30, false), ("TEXTOS", 7, false), ("ELETRICA", 6, false),
     ]
 
-    public static func render(project: Project, room: Room) throws -> Data {
-        let points = room.electricalPoints.filter { $0.status != .rejected }
-        guard room.reviewedAt != nil, points.allSatisfy({ $0.status == .confirmed }) else { throw FloorPlanError.notReviewed }
-        guard let first = room.walls.first else { throw FloorPlanError.nothingToDraw }
+    public static func render(project: Project, room: Room) throws -> Data { try render(project, [room], note: "Face interna das paredes; espessura não medida.") }
+
+    /// Planta única do andar.
+    public static func render(project: Project, floor: Floor) throws -> Data {
+        guard !floor.placedRooms.isEmpty else { throw FloorPlanError.notPlaced }
+        return try render(project, floor.placedRooms, note: "\(floor.name). Face interna das paredes; o vazio entre cômodos é a parede.")
+    }
+
+    private static func render(_ project: Project, _ rooms: [Room], note: String) throws -> Data {
+        guard rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
+        guard rooms.allSatisfy(\.pointsAreConfirmed) else { throw FloorPlanError.pendingPoints }
+        guard let first = rooms.lazy.flatMap(\.walls).first else { throw FloorPlanError.nothingToDraw }
         var low = first.start, high = first.start
         var body = ""
         func pair(_ code: Int, _ value: String) -> String { "\(code)\r\n\(value)\r\n" }
@@ -32,39 +40,45 @@ public enum DXF {
                 + pair(50, number(angle)) + pair(72, "1") + point(p, 1)  // 72 = 1: centrado no segundo ponto
         }
 
-        for wall in room.walls where wall.length.value > 1e-6 {
-            let d = wall.direction, n = SIMD2(-d.y, d.x), length = wall.length.value
-            let layer = wall.lengthOrigin == .deduced ? "PAREDES-DEDUZIDAS" : "PAREDES"
-            var from = 0.0
-            let holes = room.openings.filter { $0.wallID == wall.id }.map { o in
-                (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
-            }.sorted { $0.1 < $1.1 }
-            for (o, a, b) in holes {
-                line(wall.start + d * min(from, a), wall.start + d * a, layer)
-                let own = switch o.kind { case .door: "PORTAS"; case .window: "JANELAS"; case .opening: "VAOS" }
-                line(wall.start + d * a, wall.start + d * b, own)
-                let sill = o.kind == .window ? " / \(metres(o.sill))" : ""
-                text("\(metres(o.width)) x \(metres(o.height))\(sill)", wall.start + d * (a + b) / 2 + n * 0.12, own, size: 0.07, angle: reading(d))
-                from = max(from, b)
+        for room in rooms {
+            for wall in room.walls where wall.length.value > 1e-6 {
+                let d = wall.direction, n = SIMD2(-d.y, d.x), length = wall.length.value
+                let layer = wall.lengthOrigin == .deduced ? "PAREDES-DEDUZIDAS" : "PAREDES"
+                var from = 0.0
+                let holes = room.openings.filter { $0.wallID == wall.id }.map { o in
+                    (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
+                }.sorted { $0.1 < $1.1 }
+                for (o, a, b) in holes {
+                    line(wall.start + d * min(from, a), wall.start + d * a, layer)
+                    let own = switch o.kind { case .door: "PORTAS"; case .window: "JANELAS"; case .opening: "VAOS" }
+                    line(wall.start + d * a, wall.start + d * b, own)
+                    let sill = o.kind == .window ? " / \(metres(o.sill))" : ""
+                    text("\(metres(o.width)) x \(metres(o.height))\(sill)", wall.start + d * (a + b) / 2 + n * 0.12, own, size: 0.07, angle: reading(d))
+                    from = max(from, b)
+                }
+                line(wall.start + d * from, wall.end, layer)
+                // Cota fora do cômodo, ou só o número por dentro quando há vizinhos.
+                let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", off = n * -0.35
+                if rooms.count > 1 {
+                    text(metres(wall.length), (wall.start + wall.end) / 2 + n * 0.25, dimension, size: 0.08, angle: reading(d))
+                    continue
+                }
+                line(wall.start + off, wall.end + off, dimension)
+                for end in [wall.start, wall.end] { line(end + n * -0.10, end + n * -0.42, dimension) }
+                text(metres(wall.length), (wall.start + wall.end) / 2 + n * -0.42, dimension, angle: reading(d))
             }
-            line(wall.start + d * from, wall.end, layer)
-            // Cota fora do cômodo.
-            let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", off = n * -0.35
-            line(wall.start + off, wall.end + off, dimension)
-            for end in [wall.start, wall.end] { line(end + n * -0.10, end + n * -0.42, dimension) }
-            text(metres(wall.length), (wall.start + wall.end) / 2 + n * -0.42, dimension, angle: reading(d))
+            for mark in room.electricalPoints where mark.status != .rejected {
+                guard let p = mark.position(in: room) else { continue }
+                body += pair(0, "CIRCLE") + pair(8, "ELETRICA") + point(p) + pair(40, "0.05")
+                text("\(mark.kind.name) h \(metres(mark.height))", p + SIMD2(0, 0.08), "ELETRICA", size: 0.07)
+            }
+            let middle = room.isClosed ? interiorPoint(room.outline.map(\.start)) : room.walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, room.walls.count))
+            text(room.name, middle, "TEXTOS", size: 0.18)
+            if let area = room.area { text("A = \(metres(area)) m2", middle - SIMD2(0, 0.22), "TEXTOS") }
+            text("PD = \(metres(room.ceilingHeight)) m", middle - SIMD2(0, 0.38), "TEXTOS")
         }
-        for mark in points {
-            guard let p = mark.position(in: room) else { continue }
-            body += pair(0, "CIRCLE") + pair(8, "ELETRICA") + point(p) + pair(40, "0.05")
-            text("\(mark.kind.name) h \(metres(mark.height))", p + SIMD2(0, 0.08), "ELETRICA", size: 0.07)
-        }
-        let middle = room.isClosed ? interiorPoint(room.outline.map(\.start)) : (low + high) / 2
-        text(room.name, middle, "TEXTOS", size: 0.18)
-        if let area = room.area { text("A = \(metres(area)) m2", middle - SIMD2(0, 0.22), "TEXTOS") }
-        text("PD = \(metres(room.ceilingHeight)) m", middle - SIMD2(0, 0.38), "TEXTOS")
         let notes = ["\(project.name). Unidade: metro. * = deduzido, conferir em campo.",
-                     "Erro esperado de 1 a 2 cm. Face interna das paredes; espessura não medida.",
+                     "Erro esperado de 1 a 2 cm em cada cômodo. \(note)",
                      "Não representa fiação, tubulação nem estrutura embutida."]
         for (i, note) in notes.enumerated() { text(note, SIMD2((low.x + high.x) / 2, low.y - 0.4 - Double(i) * 0.18), "TEXTOS") }
 

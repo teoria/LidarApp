@@ -25,6 +25,8 @@ public struct Project: Codable, Sendable, Identifiable {
     public var address = ""
     public var createdAt = Date()
     public var floors = [Floor(name: "Térreo")]
+    /// Papel, escala e responsável das pranchas.
+    public var sheet: SheetStyle?
     public init(name: String) { self.name = name }
 }
 
@@ -32,6 +34,8 @@ public struct Floor: Codable, Sendable, Identifiable {
     public var id = UUID()
     public var name: String
     public var rooms: [Room] = []
+    /// Altura do piso em relação ao primeiro andar da lista. Medida pela escada ou digitada.
+    public var level: Measure?
     public init(name: String) { self.name = name }
 }
 
@@ -59,6 +63,10 @@ public struct Room: Codable, Sendable, Identifiable {
     public var ceilingCoverage: Double?
     public var floorCoverage: Double?
     public var reviewedAt: Date?
+    /// Leva o cômodo das coordenadas da gravação para as do projeto. Vazio: ainda não posicionado na planta do andar.
+    public var placement: GravityTransform?
+    /// Observações do levantamento, para o relatório.
+    public var notes: String?
 
     public init(name: String, sessionID: UUID? = nil, walls: [Wall], openings: [Opening],
                 ceilingHeight: Measure, isClosed: Bool, warnings: [String] = []) {

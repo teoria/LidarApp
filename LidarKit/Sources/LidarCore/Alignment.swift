@@ -165,8 +165,12 @@ public struct FloorStack: Codable, Sendable, Equatable {
     public var warning: String?
 
     public init(lower: Room, upper: Room) {
-        floorToFloor = upper.floorLevel - lower.floorLevel
-        slab = floorToFloor - lower.ceilingHeight.value
+        self.init(floorToFloor: upper.floorLevel - lower.floorLevel, ceiling: lower.ceilingHeight.value)
+    }
+
+    public init(floorToFloor: Double, ceiling: Double) {
+        self.floorToFloor = floorToFloor
+        slab = floorToFloor - ceiling
         // Faixa larga de propósito: o objetivo é pegar deriva de um palmo, não julgar a obra.
         if slab < 0.05 { warning = "O piso de cima ficou colado ou abaixo do teto de baixo. Refaça o trecho da escada." }
         else if slab > 0.80 { warning = "Há \(metres(slab)) m entre o teto de baixo e o piso de cima. Confira a altura da escada com trena." }
