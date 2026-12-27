@@ -19,6 +19,18 @@ public struct SyntheticRoom: FrameSource {
     public var imageScale = 0
     /// Armário encostado na segunda parede, com 60 cm de fundo, 1 m de largura a partir do canto e 1,5 m de altura.
     public var cabinet = false
+    /// Viga de 20 cm de largura por 30 de altura, atravessando o cômodo com o eixo neste y da planta.
+    public var beam: Double?
+    /// Segundos entre um ponto de visada e o próximo.
+    public var pause = 0.0
+    /// Quanto o aparelho erra a própria posição a partir de cada ponto de visada. Os dados chegam deslocados disso.
+    public var drift: [SIMD2<Double>] = []
+    /// Erro de largura dos vãos entregues pelo RoomPlan simulado.
+    public var openingError = 0.0
+    /// Além da parede há outro cômodo: o raio que passa por um vão bate a esta distância. Vazio, não volta nada.
+    public var beyond: Double?
+    /// Vãos que existem, mas que o RoomPlan simulado não entrega.
+    public var hidesOpenings = false
     private let ids = (0..<16).map { UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", $0))! }
     private static let floorY = -1.4
     public init() {}
@@ -42,8 +54,9 @@ public struct SyntheticRoom: FrameSource {
                              center: Self.world(a + d * center, Self.floorY + sill + h / 2),
                              xAxis: Self.world(d, 0), width: Float(w), height: Float(h), isCurved: false))
         }
-        opening(14, .door, wall: 0, center: 1.0, 0.8, 2.1, sill: 0)
-        opening(15, .window, wall: corners.count - 1, center: 1.7, 1.2, 1.0, sill: 1.1)
+        guard !hidesOpenings else { return SurfaceScan(surfaces: out) }
+        opening(14, .door, wall: 0, center: 1.0 + openingError / 2, 0.8 + openingError, 2.1 + openingError, sill: 0)
+        opening(15, .window, wall: corners.count - 1, center: 1.7, 1.2 - openingError, 1.0, sill: 1.1)
         return SurfaceScan(surfaces: out)
     }
 
@@ -82,7 +95,8 @@ public struct SyntheticRoom: FrameSource {
         }
         func f(_ v: SIMD3<Double>, _ last: Float) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), last) }
         let s = max(1, imageScale), focus = Float(focal * Double(s)), wide = w * s, high = h * s
-        return Frame(timestamp: Double(index) / 5, pose: simd_float4x4(columns: (f(right, 0), f(up, 0), f(-forward, 0), f(origin, 1))),
+        let stop = (index - 1) / 30, error = drift.indices.contains(stop) ? drift[stop] : .zero
+        return Frame(timestamp: Double(index) / 5 + Double(stop) * pause, pose: simd_float4x4(columns: (f(right, 0), f(up, 0), f(-forward, 0), f(origin + SIMD3(error.x, 0, -error.y), 1))),
                      intrinsics: simd_float3x3(columns: (SIMD3(focus, 0, 0), SIMD3(0, focus, 0), SIMD3(Float(wide) / 2, Float(high) / 2, 1))),
                      imageSize: SIMD2(wide, high), tracking: .normal, depth: .init(width: w, height: h, values: values, confidence: confidence),
                      image: imageScale > 0 ? picture(origin, forward, right, up, wide, high, focal * Double(s)).map { .pixels($0) } : nil)
@@ -147,8 +161,15 @@ public struct SyntheticRoom: FrameSource {
             let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()
             if near > 0, near < far, near < best { return (near, -1, 0, 0) }
         }
+        if let beam {
+            let low = SIMD3(-50, beam - 0.1, height - 0.3), high = SIMD3(50, beam + 0.1, height + 1)
+            let from = SIMD3(p.x, p.y, o.y - Self.floorY), dir = SIMD3(r.x, r.y, ray.y)
+            let t0 = (low - from) / dir, t1 = (high - from) / dir
+            let near = simd_min(t0, t1).max(), far = simd_max(t0, t1).min()
+            if near > 0, near < far, near < best { return (near, -1, 0, 0) }
+        }
         let y = o.y + ray.y * best - Self.floorY
-        if let wall, isOpening(wall, along, y) { return (nil, wall, along, y) }
+        if let wall, isOpening(wall, along, y) { return (beyond.map { best + $0 / simd_length(r) }, wall, along, y) }
         return (best.isFinite ? best : nil, wall, along, y)
     }
 }

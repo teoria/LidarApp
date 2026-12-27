@@ -128,3 +128,90 @@ struct NoFrames: FrameSource {
     #expect(room.keepingEdits(of: room).walls[w].gap?.answer == .short)
     #expect(try !FloorPlanPDF.renderElevations(project: Project(name: "T"), room: room, preview: true).isEmpty)
 }
+
+@Test func wallSeenAgainIsNotDraggedByTheLongerPass() async throws {
+    // Três passagens; na última o aparelho se acha 4 cm para o lado. A parede não pode sair 4 cm fora, e a diferença aparece.
+    var s = SyntheticRoom()
+    s.noise = 0.004
+    s.pause = 10
+    s.positions = [SIMD2(1.3, 1.0), SIMD2(1.4, 1.1), SIMD2(1.3, 2.5)]
+    s.drift = [.zero, .zero, SIMD2(0.04, 0)]
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    let left = try #require(room.walls.first { abs($0.start.x) < 0.1 && abs($0.end.x) < 0.1 })
+    #expect(abs(left.start.x) < 0.012, "\(left.start)")
+    #expect(left.visits?.count == 3 && abs((left.visits?.spread ?? 0) - 0.04) < 0.012, "\(String(describing: left.visits))")
+    #expect(room.warnings.contains { $0.contains("entre uma passagem e outra") })
+}
+
+@Test func almostParallelWallsAreSquaredAndCrookedOnesAreKept() async throws {
+    // 5 mm fora do paralelo cabe no erro do sensor.
+    var s = SyntheticRoom()
+    s.corners = [SIMD2(0, 0), SIMD2(4, 0), SIMD2(4, 3), SIMD2(0, 3.005)]
+    s.positions = [SIMD2(1.3, 1.0), SIMD2(2.7, 2.0)]
+    s.noise = 0.004
+    var room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala"), w = room.outline
+    #expect(room.isClosed && w.allSatisfy { $0.opposite?.adjusted == true })
+    for i in 0..<4 { #expect(abs(simd_dot(w[i].direction, w[(i + 1) % 4].direction)) < 1e-9) }
+    #expect(!room.warnings.contains { $0.contains("paralelas") })
+    // 12 cm é torto de verdade: fica como está, com aviso.
+    s.corners[3] = SIMD2(0, 3.12)
+    room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    w = room.outline
+    let left = try #require(w.first { abs($0.start.x) < 0.02 && abs($0.end.x) < 0.02 })
+    #expect(abs(left.length.value - 3.12) < 0.02, "\(left.length)")
+    #expect(room.warnings.filter { $0.contains("não estão paralelas") }.count == 1, "\(room.warnings)")
+}
+
+@Test func openingEdgesComeFromDepth() async throws {
+    var s = SyntheticRoom()
+    s.noise = 0.004
+    s.openingError = 0.08
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    let door = try #require(room.openings.first { $0.kind == .door }), window = try #require(room.openings.first { $0.kind == .window })
+    #expect(abs(door.width.value - 0.8) < 0.025 && door.width.origin == .measured, "\(door)")
+    #expect(abs(door.height.value - 2.1) < 0.025 && abs(door.center - 1) < 0.015, "\(door)")
+    #expect(abs(window.width.value - 1.2) < 0.025 && abs(window.sill.value - 1.1) < 0.02, "\(window)")
+}
+
+@Test func passageMissedByRoomPlanIsFound() async throws {
+    var s = SyntheticRoom()
+    s.noise = 0.004
+    s.hidesOpenings = true
+    s.beyond = 1
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    // A porta vira vão a conferir; a janela, com peitoril, não é passagem.
+    #expect(room.openings.count == 1 && room.openings[0].kind == .opening)
+    #expect(abs(room.openings[0].width.value - 0.8) < 0.08 && abs(room.openings[0].center - 1) < 0.05, "\(room.openings)")
+    #expect(room.warnings.contains { $0.contains("só o LiDAR viu") })
+}
+
+@Test func beamIsFoundAndWaitsForConfirmation() async throws {
+    var s = SyntheticRoom()
+    s.corners = [SIMD2(0, 0), SIMD2(4, 0), SIMD2(4, 3), SIMD2(0, 3)]
+    s.positions = [SIMD2(1.0, 0.8), SIMD2(3.0, 0.8), SIMD2(1.0, 2.4), SIMD2(3.0, 2.4)]
+    s.noise = 0.004
+    #expect(try await RoomProcessor().process(s.scan, frames: s, name: "Sala").beams == nil)
+    s.beam = 1.6
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala"), beam = try #require(room.beams?.first)
+    #expect(room.beams?.count == 1 && beam.status == .pending)
+    #expect(abs(beam.width.value - 0.2) < 0.06 && abs(beam.drop.value - 0.3) < 0.02, "\(beam)")
+    #expect(abs(simd_distance(beam.start, beam.end) - 4) < 0.05 && abs(beam.start.y - 1.6) < 0.03, "\(beam)")
+}
+
+@Test func offsetSegmentsGetAStepInsteadOfALeaningWall() async throws {
+    // Um pilar de 12 cm que o RoomPlan não entregou: os dois trechos continuam paralelos.
+    var scan = SyntheticRoom().scan
+    let i = scan.surfaces.firstIndex { $0.kind == .wall && abs($0.width - 4.2) < 0.01 }!
+    var a = scan.surfaces[i], b = a
+    (a.width, b.width) = (2, 2.2)
+    a.center.x = 1
+    b.center.x = 3.1
+    b.center.z -= 0.12
+    b.id = UUID()
+    scan.surfaces[i] = a
+    scan.surfaces.append(b)
+    let room = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    #expect(room.isClosed && room.outline.count == 8)
+    #expect(room.outline.contains { abs($0.length.value - 0.12) < 0.005 })
+    #expect(room.outline.allSatisfy { min(abs($0.direction.x), abs($0.direction.y)) < 0.001 })
+}

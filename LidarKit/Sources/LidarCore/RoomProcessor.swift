@@ -26,17 +26,20 @@ public struct RoomProcessor: Sendable {
         let low = zip(centers, reach).reduce(SIMD2(repeating: .infinity)) { simd_min($0, $1.0 - $1.1) }
         let high = zip(centers, reach).reduce(SIMD2(repeating: -.infinity)) { simd_max($0, $1.0 + $1.1) }
 
+        var finder = BeamFinder(low, high, floorY: floorY, ceilingY: ceilingY)
         var floorSeen = PlaneCoverage(low, high, parameters), ceilingSeen = floorSeen
 
         for try await frame in source.frames() {
             try Task.checkCancellation()
             let camera = SIMD3(plan(SIMD3(frame.pose[3][0], frame.pose[3][1], frame.pose[3][2])), Double(frame.pose[3][1]))
+            for i in fitters.indices { fitters[i].begin(frame.timestamp) }
             frame.forEachPoint(parameters) { point in
                 let p = plan(point), y = Double(point.y)
                 var nearest = Double.infinity
                 for i in fitters.indices { nearest = min(nearest, fitters[i].add(p, y, camera)) }
                 if abs(y - floorY) < 0.15 { floorSeen.add(p) }
                 if y > ceilingY - 0.5 { ceilingSeen.add(p) }  // inclui forro rebaixado
+                finder.add(p, y)
                 // Longe das paredes, para rodapé e sanca não entrarem no pé-direito.
                 if nearest > 0.3, p.x > low.x, p.y > low.y, p.x < high.x, p.y < high.y {
                     floorPeak.add(y)
@@ -45,13 +48,18 @@ public struct RoomProcessor: Sendable {
             }
         }
 
-        var lines = fitters.map { $0.fit() }
+        let fits = fitters.map { $0.fit() }
+        var lines = fits.map(\.line)
         let hasDepth = fitters.contains { $0.coverage().0 != nil }
         let twin = duplicates(lines)
         for i in openings.indices { while let kept = twin[openings[i].wall] { openings[i].wall = kept } }
-        var partner = joinCorners(&lines, skipping: Set(twin.keys))
-        let closing = closeGaps(&lines, &partner)
+        let squaring = Squaring(), checks = squaring.apply(&lines, spread: fits.map(\.spread), skipping: Set(twin.keys))
+        squaring.flush(&lines, gap: parameters.cornerGap, skipping: Set(twin.keys))
+        var jogs: [Int: (Int, Int)] = [:]
+        var partner = joinCorners(&lines, jogs: &jogs, skipping: Set(twin.keys))
+        let closing = closeGaps(&lines, &partner).merging(jogs) { a, _ in a }
         let loop = largestLoop(lines, partner)
+        attachLooseEnds(&lines, partner, skipping: Set(twin.keys).union((loop ?? []).map(\.wall)))
         var warnings: [String] = []
 
         func wall(_ i: Int, reversed: Bool, inOutline: Bool) -> Wall {
@@ -71,6 +79,8 @@ public struct RoomProcessor: Sendable {
             if hasDepth, i < walls.count {
                 let c = fitters[i].coverage()
                 (wall.coverage, wall.electricalCoverage) = (c.0 ?? 0, c.1 ?? 0)
+                if fits[i].visits > 0 { wall.visits = WallVisits(count: fits[i].visits, spread: fits[i].spread) }
+                wall.opposite = checks[i].map { OppositeCheck(wallID: walls[$0.other].id, angle: $0.angle, drift: $0.drift, adjusted: $0.adjusted) }
             }
             return wall
         }
@@ -81,30 +91,36 @@ public struct RoomProcessor: Sendable {
         let floor = floorPeak.value, ceiling = ceilingPeak.value
         let height = if let floor, let ceiling { Measure(ceiling - floor, .measured) }
                      else { Measure(ceilingY - floorY, .deduced) }
-        let roomOpenings = openings.compactMap { o -> Opening? in
-            guard let host = result.first(where: { $0.id == walls[o.wall].id }) else { return nil }
-            let kind: Opening.Kind = switch o.surface.kind {
-                case .door: .door
-                case .window: .window
-                default: .opening
-            }
-            let sill = Double(o.surface.center.y - o.surface.height / 2) - (floor ?? floorY)
-            return Opening(id: o.surface.id, wallID: host.id, kind: kind,
-                           center: simd_dot(plan(o.surface.center) - host.start, host.direction),
-                           width: Measure(Double(o.surface.width), .deduced),
-                           height: Measure(Double(o.surface.height), .deduced),
-                           sill: Measure(kind == .window ? max(0, sill) : 0, .deduced))
+        var roomOpenings: [Opening] = [], unknownPassages = 0
+        for (i, w) in walls.enumerated() where twin[i] == nil {
+            guard let host = result.first(where: { $0.id == w.id }) else { continue }
+            let own = openings.filter { $0.wall == i }.map(\.surface)
+            let (found, extra) = refined(own, on: w, host, fits[i], fitters[i], floor: floor ?? floorY, height: height.value)
+            roomOpenings += found
+            unknownPassages += extra
         }
+        // Na ordem em que o RoomPlan entregou: a numeração não muda quando a parede muda.
+        let order = Dictionary(surfaces.enumerated().map { ($0.element.id, $0.offset) }) { a, _ in a }
+        roomOpenings = roomOpenings.enumerated().sorted { (order[$0.element.id] ?? .max, $0.offset) < (order[$1.element.id] ?? .max, $1.offset) }.map(\.element)
+        if unknownPassages > 0 { warnings.append("\(unknownPassages) vão(s) que só o LiDAR viu. Confira se é porta, janela ou passagem.") }
 
         if loop == nil { warnings.append("O cômodo não fechou. Falta escanear parte das paredes.") }
         let loose = result.count - inLoop.count
         for w in result where w.inOutline && !walls.contains(where: { $0.id == w.id }) {
+            guard w.length.value > parameters.cornerGap else { continue }  // ressalto entre dois trechos, e não parede que falta
             warnings.append("Falta a parede \(wallTag(result.firstIndex { $0.id == w.id }!)), de \(String(format: "%.2f", w.length.value).replacingOccurrences(of: ".", with: ",")) m. Ela foi deduzida para fechar o cômodo; confira no local.")
         }
         if loop != nil, loose > 0 { warnings.append("\(loose) parede(s) fora do contorno principal.") }
         let unfitted = walls.indices.filter { twin[$0] == nil && !lines[$0].fitted }.count
         if unfitted > 0 { warnings.append("\(unfitted) parede(s) sem confirmação pela profundidade do LiDAR.") }
         if walls.contains(where: \.isCurved) { warnings.append("Há parede curva, desenhada como reta.") }
+        for (i, w) in result.enumerated() {
+            if let v = w.visits, v.spread > 0.03 { warnings.append("A parede \(wallTag(i)) mudou \(Int((v.spread * 100).rounded())) cm de lugar entre uma passagem e outra. Confira com a trena.") }
+            // Cada par aparece uma vez só.
+            if let o = w.opposite, !o.adjusted, o.drift > 0.03, let j = result.firstIndex(where: { $0.id == o.wallID }), j > i || result[j].opposite?.wallID != w.id {
+                warnings.append("As paredes \(wallTag(i)) e \(wallTag(j)) não estão paralelas: \(Int((o.drift * 100).rounded())) cm de diferença na ponta. Confira as diagonais com a trena.")
+            }
+        }
         let partial = result.indices.filter { result[$0].coverage.map { $0 < 0.7 } ?? false }
         if !partial.isEmpty { warnings.append("Pouco vista: parede \(partial.map(wallTag).joined(separator: ", ")).") }
 
@@ -117,6 +133,11 @@ public struct RoomProcessor: Sendable {
             room.ceilingCoverage = ceilingSeen.fraction(inside: polygon)
             // O piso não gera aviso: debaixo de móvel é oclusão esperada.
             if let c = room.ceilingCoverage, c < 0.7 { warnings.append("Só \(Int(c * 100))% do teto foi visto.") }
+            if let ceiling, let longest = room.outline.max(by: { $0.length.value < $1.length.value }) {
+                let (beams, lowered) = finder.beams(ceiling: ceiling, polygon: polygon, axis: longest.direction)
+                if !beams.isEmpty { room.beams = beams }
+                if lowered > 0.5 { warnings.append("Parte do teto é mais baixa, cerca de \(metres(lowered)) m². O pé-direito é o da parte maior.") }
+            }
         }
         room.warnings = warnings
         return room
@@ -140,8 +161,61 @@ public struct RoomProcessor: Sendable {
             let c = plan(w.center), d = simd_normalize(plan(w.xAxis)) * Double(w.width / 2)
             return WallLine(start: c - d, end: c + d, fitted: false)
         }
-        let partner = joinCorners(&lines), ends = lines.flatMap { [$0.start, $0.end] }
-        return (lines.map { ($0.start, $0.end) }, ends.indices.filter { partner[$0] == nil }.map { ends[$0] })
+        var jogs: [Int: (Int, Int)] = [:]
+        let count = 2 * lines.count, partner = joinCorners(&lines, jogs: &jogs).prefix(count), ends = lines.flatMap { [$0.start, $0.end] }
+        return (lines.map { ($0.start, $0.end) }, ends.indices.prefix(count).filter { partner[$0] == nil }.map { ends[$0] })
+    }
+
+    /// Portas e janelas de uma parede. As bordas saem da profundidade quando há contraste; senão, ficam as do RoomPlan, como dedução.
+    /// O segundo valor conta as passagens que só a profundidade viu.
+    private func refined(_ surfaces: [SurfaceScan.Surface], on wall: SurfaceScan.Surface, _ host: Wall, _ fit: WallFitter.Fit, _ fitter: WallFitter,
+                         floor: Double, height: Double) -> ([Opening], Int) {
+        let center = plan(wall.center), d = simd_normalize(plan(wall.xAxis)), half = Double(wall.width / 2)
+        let face = fit.line.fitted ? fitter.grid.face { fit.offset + fit.slope * $0 } : nil
+        // `s` cresce com o eixo do RoomPlan, a partir do começo dele. A parede do cômodo pode andar no sentido contrário.
+        func placed(_ id: UUID, _ kind: Opening.Kind, _ a: Double, _ b: Double, _ bottom: Double, _ top: Double, _ sides: Bool, _ levels: Bool) -> Opening? {
+            let ends = [a, b].map { simd_dot(center + d * ($0 - half) - host.start, host.direction) }, length = host.length.value
+            // Borda a menos de 4 cm do canto encosta nele, e nada passa da parede.
+            func snapped(_ v: Double) -> Double { v < 0.04 ? 0 : v > length - 0.04 ? length : v }
+            let from = snapped(ends.min()!), to = snapped(ends.max()!)
+            guard to - from > 0.05 else { return nil }
+            let sill = kind == .window ? max(0, bottom) : 0
+            return Opening(id: id, wallID: host.id, kind: kind, center: (from + to) / 2, width: Measure(to - from, sides ? .measured : .deduced),
+                           height: Measure(top - sill, levels ? .measured : .deduced), sill: Measure(sill, levels && kind == .window ? .measured : .deduced))
+        }
+        var spans: [(ClosedRange<Double>)] = []
+        var out: [Opening] = []
+        for o in surfaces {
+            let kind: Opening.Kind = switch o.kind { case .door: .door; case .window: .window; default: .opening }
+            let s = simd_dot(plan(o.center) - center, d) + half, w = Double(o.width / 2)
+            var (a, b) = (s - w, s + w), bottom = Double(o.center.y - o.height / 2) - floor, top = Double(o.center.y + o.height / 2) - floor
+            if kind != .window { bottom = 0 }
+            var sides = false, levels = false
+            if let face {
+                // As alturas da grade partem do piso do RoomPlan.
+                let shift = floor - fitter.bottomY, from = max(bottom, 0.25) + 0.1 + shift, to = top - 0.1 + shift
+                let left = face.edge(near: a, rising: false, vertical: true, from, to), right = face.edge(near: b, rising: true, vertical: true, from, to)
+                sides = left != nil && right != nil
+                (a, b) = (left ?? a, right ?? b)
+                let upper = face.edge(near: top + shift, rising: true, vertical: false, a + 0.1, b - 0.1).map { $0 - shift }
+                let lower = kind == .window ? face.edge(near: bottom + shift, rising: false, vertical: false, a + 0.1, b - 0.1).map { $0 - shift } : bottom
+                levels = upper != nil && lower != nil
+                (bottom, top) = (lower ?? bottom, upper ?? top)
+            }
+            // O mesmo vão entregue duas vezes: fica o primeiro.
+            if spans.contains(where: { min($0.upperBound, b) - max($0.lowerBound, a) > 0.5 * min(b - a, $0.upperBound - $0.lowerBound) }) { continue }
+            guard b > a, top > bottom, let opening = placed(o.id, kind, a, b, bottom, top, sides, levels) else { continue }
+            spans.append(a...b)
+            out.append(opening)
+        }
+        var extra = 0
+        for (a, b) in face?.passages(height: height) ?? [] where !spans.contains(where: { $0.overlaps(a - 0.1...b + 0.1) }) {
+            let tag = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, UInt8(truncatingIfNeeded: extra + 1)))
+            guard let opening = placed(mixed(wall.id, tag), .opening, a, b, 0, min(2.1, height), false, false) else { continue }
+            out.append(opening)
+            extra += 1
+        }
+        return (out, extra)
     }
 
     // MARK: Cantos
@@ -198,7 +272,8 @@ public struct RoomProcessor: Sendable {
     }
 
     /// Une as pontas próximas e leva cada par à interseção das retas. A ponta 2i é o início da parede i, e 2i+1 o fim.
-    private func joinCorners(_ lines: inout [WallLine], skipping: Set<Int> = []) -> [Int?] {
+    /// Dois trechos paralelos desencontrados, como num pilar, ganham o ressalto entre eles, anotado em `jogs`.
+    private func joinCorners(_ lines: inout [WallLine], jogs: inout [Int: (Int, Int)], skipping: Set<Int> = []) -> [Int?] {
         let ends = lines.flatMap { [$0.start, $0.end] }
         var pairs: [(a: Int, b: Int, distance: Double)] = []
         for a in ends.indices where !skipping.contains(a / 2) {
@@ -213,12 +288,46 @@ public struct RoomProcessor: Sendable {
         where partner[pair.a] == nil && partner[pair.b] == nil {
             partner[pair.a] = pair.b
             partner[pair.b] = pair.a
+            if let (p, q) = jog(original[pair.a / 2], original[pair.b / 2], near: (ends[pair.a] + ends[pair.b]) / 2) {
+                for (end, at) in [(pair.a, p), (pair.b, q)] {
+                    if end % 2 == 0 { lines[end / 2].start = at } else { lines[end / 2].end = at }
+                    partner[end] = partner.count
+                    partner.append(end)
+                }
+                jogs[lines.count] = (pair.a / 2, pair.b / 2)
+                lines.append(WallLine(start: p, end: q, fitted: false))
+                continue
+            }
             let corner = corner(original[pair.a / 2], original[pair.b / 2], near: (ends[pair.a] + ends[pair.b]) / 2)
             for end in [pair.a, pair.b] {
                 if end % 2 == 0 { lines[end / 2].start = corner } else { lines[end / 2].end = corner }
             }
         }
         return partner
+    }
+
+    /// As pontas de um ressalto em esquadro, quando as duas retas são quase paralelas e distam 3 cm ou mais.
+    private func jog(_ a: WallLine, _ b: WallLine, near middle: SIMD2<Double>) -> (SIMD2<Double>, SIMD2<Double>)? {
+        let da = simd_normalize(a.end - a.start), db = simd_normalize(b.end - b.start)
+        guard abs(da.x * db.y - da.y * db.x) < 0.05 else { return nil }
+        let p = a.start + da * simd_dot(middle - a.start, da), q = b.start + db * simd_dot(middle - b.start, db)
+        return simd_distance(p, q) >= 0.03 ? (p, q) : nil
+    }
+
+    /// Ponta solta que para a poucos centímetros de outra parede, como numa divisória: encosta nela.
+    private func attachLooseEnds(_ lines: inout [WallLine], _ partner: [Int?], skipping: Set<Int>) {
+        let still = lines
+        for e in partner.indices where partner[e] == nil && !skipping.contains(e / 2) {
+            let own = still[e / 2], p = e % 2 == 0 ? own.start : own.end, d = simd_normalize(own.end - own.start)
+            let hits = still.indices.compactMap { j -> SIMD2<Double>? in
+                let v = still[j].end - still[j].start, length = simd_length(v), cross = d.x * v.y - d.y * v.x, w = still[j].start - p
+                guard j != e / 2, length > 0.05, abs(cross) > 0.5 * length else { return nil }
+                let t = (w.x * v.y - w.y * v.x) / cross, s = (w.x * d.y - w.y * d.x) / cross
+                return abs(t) <= parameters.cornerGap && (0...1).contains(s) ? p + d * t : nil
+            }
+            guard let hit = hits.min(by: { simd_distance($0, p) < simd_distance($1, p) }) else { continue }
+            if e % 2 == 0 { lines[e / 2].start = hit } else { lines[e / 2].end = hit }
+        }
     }
 
     private func corner(_ a: WallLine, _ b: WallLine, near middle: SIMD2<Double>) -> SIMD2<Double> {
@@ -269,8 +378,12 @@ struct WallFitter {
     private let parameters: ProcessingParameters
     private let columns: Int, bins: Int
     private let columnSize = 0.05
-    private var counts: [Int32]
-    private let bottomY: Double, cellColumns: Int, cellRows: Int
+    /// Um histograma por passagem do sensor: a parede vista de novo não se mistura com a primeira vez, que pode ter saído deslocada.
+    private var visits: [[Int32]] = []
+    private var now = 0.0, last = -Double.infinity
+    private(set) var grid: WallGrid
+    let bottomY: Double
+    private let cellColumns: Int, cellRows: Int
     private var seen: [Int32], frontal: [Int32]
 
     init(_ wall: SurfaceScan.Surface, openings: [SurfaceScan.Surface], floorY: Double, ceilingY: Double,
@@ -290,7 +403,7 @@ struct WallFitter {
         parameters = p
         columns = max(1, Int((2 * half / columnSize).rounded(.up)))
         bins = Int((2 * p.wallBand / binSize).rounded())
-        counts = Array(repeating: 0, count: columns * bins)
+        grid = WallGrid(half: half, bottom: floorY, height: ceilingY - floorY, band: p.wallBand)
         bottomY = floorY
         cellColumns = max(1, Int((2 * half / p.coverageCell).rounded()))
         cellRows = max(1, Int(((ceilingY - floorY) / p.coverageCell).rounded()))
@@ -299,11 +412,23 @@ struct WallFitter {
         height = ceilingY - floorY
     }
 
+    /// Avisa a hora do próximo quadro.
+    mutating func begin(_ time: Double) { now = time }
+
     /// Devolve a distância do ponto à reta da parede.
     mutating func add(_ p: SIMD2<Double>, _ y: Double, _ camera: SIMD3<Double>) -> Double {
         let v = p - center, t = simd_dot(v, normal), distance = abs(t)
-        guard distance < parameters.wallBand else { return distance }
+        guard distance < parameters.wallBand else {
+            // Bateu depois da parede: o raio passou por um vão.
+            let from = simd_dot(SIMD2(camera.x, camera.y) - center, normal)
+            if from * t < 0, abs(from) > 0.2, distance < 6 {
+                let k = from / (from - t), at = SIMD2(camera.x, camera.y) + (p - SIMD2(camera.x, camera.y)) * k
+                grid.pass(simd_dot(at - center, direction), camera.z + (y - camera.z) * k)
+            }
+            return distance
+        }
         let s = simd_dot(v, direction)
+        grid.hit(s, y, t)
         if abs(s) < half, y >= bottomY, y < bottomY + height {
             let cell = cellIndex(s, y), ray = SIMD3(p, y) - camera, range = simd_length(ray)
             seen[cell] += 1
@@ -313,7 +438,10 @@ struct WallFitter {
         guard yRange.contains(y), abs(s) < half - parameters.edgeMargin,
               !holes.contains(where: { $0.s.contains(s) && $0.y.contains(y) }) else { return distance }
         let column = min(columns - 1, Int((s + half) / columnSize))
-        counts[column * bins + min(bins - 1, Int((t + parameters.wallBand) / binSize))] += 1
+        // Depois de alguns segundos fora de vista, é outra passagem.
+        if visits.isEmpty || (now - last > parameters.visitGap && visits.count < 16) { visits.append(Array(repeating: 0, count: columns * bins)) }
+        last = now
+        visits[visits.count - 1][column * bins + min(bins - 1, Int((t + parameters.wallBand) / binSize))] += 1
         return distance
     }
 
@@ -339,32 +467,60 @@ struct WallFitter {
         return total == 0 ? (nil, nil) : (Double(any) / Double(total), Double(near) / Double(total))
     }
 
-    func fit() -> WallLine {
-        var line = WallLine(start: center - direction * half, end: center + direction * half, fitted: false)
-        var samples: [(s: Double, t: Double)] = []
-        for c in 0..<columns {
-            if let peak = histogramPeak(counts[c * bins..<(c + 1) * bins], minimum: parameters.minColumnPoints) {
-                samples.append(((Double(c) + 0.5) * columnSize - half, peak * binSize - parameters.wallBand))
+    struct Fit {
+        var line: WallLine
+        /// Distância da face ao plano do RoomPlan no meio da parede, e quanto ela muda por metro.
+        var offset = 0.0, slope = 0.0
+        /// Passagens que viram a parede bem, e a maior diferença de posição entre elas.
+        var visits = 0, spread = 0.0
+    }
+
+    func fit() -> Fit {
+        var fit = Fit(line: WallLine(start: center - direction * half, end: center + direction * half, fitted: false))
+        func columnPeaks(_ counts: [Int32]) -> [Int: Double] {
+            var out: [Int: Double] = [:]
+            for c in 0..<columns {
+                if let peak = histogramPeak(counts[c * bins..<(c + 1) * bins], minimum: parameters.minColumnPoints) { out[c] = peak * binSize - parameters.wallBand }
+            }
+            return out
+        }
+        var passes = visits.map(columnPeaks).filter { $0.count >= 4 }
+        // Coluna que nenhuma passagem viu o bastante sozinha, mas que as passagens juntas viram.
+        let seen = Set(passes.flatMap(\.keys))
+        if visits.count > 1 {
+            var sum = visits[0]
+            for v in visits.dropFirst() { for i in sum.indices { sum[i] += v[i] } }
+            let rest = columnPeaks(sum).filter { !seen.contains($0.key) }
+            if !rest.isEmpty { passes.append(rest) }
+        } else if passes.isEmpty, let only = visits.first.map(columnPeaks) { passes = [only] }
+        guard Double(Set(passes.flatMap(\.keys)).count) >= Double(columns) * parameters.minColumnCoverage, passes.contains(where: { !$0.isEmpty }) else { return fit }
+        func position(_ c: Int) -> Double { (Double(c) + 0.5) * columnSize - half }
+
+        // Theil-Sen: aguenta até 29% de colunas tomadas por quadro, cortina ou móvel. Os pares saem da mesma passagem:
+        // entre duas, a diferença seria a deriva do aparelho, e não a inclinação da parede.
+        var slopes: [Double] = []
+        for pass in passes {
+            let k = pass.keys.sorted()
+            for i in k.indices { for j in k.indices where Double(k[j] - k[i]) * columnSize > 0.25 { slopes.append((pass[k[j]]! - pass[k[i]]!) / (Double(k[j] - k[i]) * columnSize)) } }
+        }
+        let columnsSeen = passes.flatMap(\.keys)
+        let slope = Double(columnsSeen.max()! - columnsSeen.min()!) * columnSize > 0.5 ? median(slopes) : 0
+        guard abs(slope) < 0.1 else { return fit }  // mais de 6 graus de diferença: não é a mesma parede
+        // Cada passagem vale igual em cada coluna, por mais tempo que o usuário tenha ficado parado numa delas.
+        let offset = median(passes.flatMap { $0.map { $0.value - slope * position($0.key) } })
+        for i in 0..<min(seen.isEmpty ? 0 : visits.count, passes.count) {
+            for j in 0..<i {
+                let common = passes[i].compactMap { c, t in passes[j][c].map { t - $0 } }
+                if common.count >= 4 { fit.spread = max(fit.spread, abs(median(common))) }
             }
         }
-        guard Double(samples.count) >= Double(columns) * parameters.minColumnCoverage else { return line }
-        // Theil-Sen: aguenta até 29% de colunas tomadas por quadro, cortina ou móvel.
-        var slope = 0.0
-        if let first = samples.first, let last = samples.last, last.s - first.s > 0.5 {
-            var slopes: [Double] = []
-            for i in samples.indices {
-                for j in samples.indices where samples[j].s - samples[i].s > 0.25 {
-                    slopes.append((samples[j].t - samples[i].t) / (samples[j].s - samples[i].s))
-                }
-            }
-            slope = median(slopes)
-        }
-        guard abs(slope) < 0.1 else { return line }  // mais de 6 graus de diferença: não é a mesma parede
-        let offset = median(samples.map { $0.t - slope * $0.s })
-        line.start += normal * (offset - slope * half)
-        line.end += normal * (offset + slope * half)
-        line.fitted = true
-        return line
+        fit.visits = visits.map(columnPeaks).filter { $0.count >= 4 }.count
+        fit.offset = offset
+        fit.slope = slope
+        fit.line.start += normal * (offset - slope * half)
+        fit.line.end += normal * (offset + slope * half)
+        fit.line.fitted = true
+        return fit
     }
 }
 

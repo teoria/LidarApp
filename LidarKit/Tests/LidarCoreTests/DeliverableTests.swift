@@ -10,6 +10,8 @@ private func room() async throws -> Room {
 
 @Test func quantitiesDiscountOpenings() async throws {
     var r = try await room()
+    #expect(Quantities(r)?.netWallArea.origin == .measured)
+    r.openings[0].width.origin = .deduced
     let q = try #require(Quantities(r))
     #expect(abs(q.floorArea.value - 11.72) < 0.02)
     #expect(abs(q.grossWallArea.value - 15.2 * 2.7) < 0.05)

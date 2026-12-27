@@ -91,6 +91,8 @@ public struct ProcessingParameters: Sendable {
     /// Folga em volta de vãos e cantos.
     public var edgeMargin = 0.08
     public var minColumnPoints = 20
+    /// Segundos sem ver a parede para a próxima vista contar como outra passagem.
+    public var visitGap = 4.0
     public var minColumnCoverage = 0.3
     public var cornerGap = 0.30
     /// Maior abertura que o app fecha sozinho, com uma parede deduzida. Cobre a largura de um corredor.
