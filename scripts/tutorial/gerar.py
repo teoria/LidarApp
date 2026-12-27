@@ -119,7 +119,7 @@ def abertura(p, t, T, shots):
         p.text("Sala", at((1.3, 1.8)), 54, INK + a, True); p.text("11,72 m²", at((1.3, 1.45)), 40, SOFT + a)
 
 
-def screen(p, shots, name, x=(270, 810), crop=0.0, y=(430, 1500)):
+def screen(p, shots, name, x=(270, 810), crop=0.0, y=(400, 1574)):
     p.box((x[0] - 14, y[0] - 14), (x[1] + 14, y[1] + 14), INK, 58); p.paste(shots[name], ((x[0], y[0]), (x[1], y[1])), 46, crop)
 def tap(p, q, t, at):
     k = (t - at) / .7
@@ -128,7 +128,7 @@ def tap(p, q, t, at):
 
 
 def projeto(p, t, T, shots):
-    if t < T * .42: screen(p, shots, "projeto"); tap(p, (540, 1448), t, T * .3)
+    if t < T * .42: screen(p, shots, "projeto"); tap(p, (540, 1503), t, T * .3)
     else: screen(p, shots, "preparar")
 
 
@@ -190,7 +190,7 @@ def revisao(p, t, T, shots):
 
 
 def continuar(p, t, T, shots):
-    if t < T * .24: screen(p, shots, "continuar"); return
+    if t < T * .24: screen(p, shots, "continuar"); tap(p, (470, 756), t, T * .14); return
     done = t / T > .9; at = walkroom(p, missing=() if done else (3, 4))
     route = [(.75, 1.9), (.75, .75), (2.1, .75), (3.45, .95), (1.9, 1.1), (1.85, 2.65), (1.0, 2.7)]
     pts = [at(q) for q in route]; k = ease((t / T - .26) / .62); p.line(part(pts, k), BLUE, 7); q, d = along(pts, k)
@@ -229,7 +229,7 @@ def vidro(p, t, T, shots):
 
 
 def entrega(p, t, T, shots):
-    if t < T * .5: screen(p, shots, "revisao"); tap(p, (540, 1448), t, T * .28)
+    if t < T * .5: screen(p, shots, "revisao"); tap(p, (540, 1503), t, T * .28)
     else: screen(p, shots, "ajuda")
 
 

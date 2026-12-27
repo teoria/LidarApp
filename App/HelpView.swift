@@ -421,7 +421,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                     "Se pouco do teto foi visto, continue a gravação apontando para cima junto com a parede."]),
                 HelpItem(title: "Viga que falta ou que não existe", text: "O app procura faixas mais baixas no teto e pergunta se estão certas.", steps: [
                     "Confirme a que existe e descarte a que não existe. Só a confirmada entra na entrega.",
-                    "Se a viga não apareceu, continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede."]),
+                    "Se a viga não apareceu, toque em Acrescentar viga e digite as medidas. Ou continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede."]),
                 HelpItem(title: "A medida não bate com a trena", steps: [
                     "Meça de canto a canto, acima do rodapé.", "Digite na lista de paredes. Isso só confere, não muda a planta.",
                     "Toque em Ajustar a planta pela trena. As vizinhas acompanham e os ângulos ficam.",
@@ -489,7 +489,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             ]),
             HelpSection(title: "De onde veio a medida", items: [
                 HelpItem(title: "Medido", icon: "dot.radiowaves.left.and.right", text: "Saiu da profundidade do LiDAR."),
-                HelpItem(title: "Deduzido", icon: "asterisk", text: "O app estimou, porque o LiDAR não viu o bastante. É o caso de portas e janelas, de parede completada e da espessura."),
+                HelpItem(title: "Deduzido", icon: "asterisk", text: "O app estimou, porque o LiDAR não viu o bastante. É o caso da parede completada, da espessura e das portas e janelas cuja borda ele não viu bem."),
                 HelpItem(title: "Manual", icon: "hand.point.up.left", text: "Foi você quem digitou. O app mantém esse valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido."),
             ]),
         ]

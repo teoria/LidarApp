@@ -186,7 +186,7 @@ Quando o app avisar, meça a distância entre as duas paredes nas duas pontas. S
 
 ### Portas e janelas
 
-As medidas de portas e janelas são sempre deduzidas, e por isso têm asterisco. Na revisão:
+Quando o LiDAR vê bem as bordas de uma porta ou janela, a medida sai como medida. Quando não vê, ela é deduzida e leva asterisco. Na revisão:
 
 - troque o tipo: **Porta**, **Janela** ou **Vão**;
 - digite a largura, a altura e o peitoril medidos com a trena;
@@ -203,7 +203,7 @@ As medidas de portas e janelas são sempre deduzidas, e por isso têm asterisco.
 
 ### Vigas
 
-O app procura faixas do teto mais baixas que o resto e pergunta se estão certas. Confirme ou descarte cada uma. Só a viga confirmada entra na entrega. Se ela não apareceu, continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede.
+O app procura faixas do teto mais baixas que o resto e pergunta se estão certas. Confirme ou descarte cada uma. Só a viga confirmada entra na entrega. Se ela não apareceu, toque em **Acrescentar viga** e digite as medidas. Ou continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede.
 
 O app não sabe se a viga sustenta a casa. Isso quem diz é um engenheiro ou arquiteto.
 
@@ -285,7 +285,7 @@ O app **não** mostra:
 | De onde veio a medida | O que quer dizer |
 |---|---|
 | Medido | Saiu da profundidade do LiDAR. |
-| Deduzido | O app estimou, porque o LiDAR não viu o bastante. Vale para portas e janelas, parede completada e espessura. |
+| Deduzido | O app estimou, porque o LiDAR não viu o bastante. Vale para parede completada, espessura e portas e janelas cuja borda ele não viu bem. |
 | Manual | Você digitou. O app mantém o valor ao continuar ou medir de novo. Só o ajuste das paredes pela trena precisa ser repetido. |
 
 ## 8. Documentos e entrega
