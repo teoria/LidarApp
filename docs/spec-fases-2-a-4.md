@@ -43,6 +43,6 @@ Reprova também se um ambiente ou uma medida some da rodada.
 
 **Falta**
 
-- Malha pintada sobre a câmera e progresso ao vivo: precisam de ajuste de desempenho no iPhone.
+- Testar no iPhone o botão "Visto", que pinta na câmera o que a profundidade já viu (células de 20 cm).
 - Buracos na malha acima de 0,1 m²: a malha do ARKit vem em blocos separados, e as emendas pareceriam buracos. A cobertura por célula já aponta a mesma área que faltou.
 - Descontar oclusão por móvel da porcentagem.
