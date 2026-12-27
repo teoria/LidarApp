@@ -11,7 +11,7 @@ public struct RoomProcessor: Sendable {
         let surfaces = scan.surfaces.filter { $0.width > 0.05 && $0.height > 0.05 }
         let walls = surfaces.filter { $0.kind == .wall }
         guard !walls.isEmpty else { throw StoreError.missingSurfaces }
-        let openings = surfaces.filter { $0.kind != .wall }.compactMap { o in
+        var openings = surfaces.filter { $0.kind != .wall }.compactMap { o in
             hostWall(of: o, in: walls).map { (surface: o, wall: $0) }
         }
         let floorY = median(walls.map { Double($0.center.y - $0.height / 2) })
@@ -47,7 +47,10 @@ public struct RoomProcessor: Sendable {
 
         var lines = fitters.map { $0.fit() }
         let hasDepth = fitters.contains { $0.coverage().0 != nil }
-        let partner = joinCorners(&lines)
+        let twin = duplicates(lines)
+        for i in openings.indices { while let kept = twin[openings[i].wall] { openings[i].wall = kept } }
+        var partner = joinCorners(&lines, skipping: Set(twin.keys))
+        let closing = closeGaps(&lines, &partner)
         let loop = largestLoop(lines, partner)
         var warnings: [String] = []
 
@@ -57,10 +60,11 @@ public struct RoomProcessor: Sendable {
                 partner[e].map { lines[$0 / 2].fitted } ?? false
             }
             let a = lines[i].start, b = lines[i].end
-            var wall = Wall(id: walls[i].id, start: reversed ? b : a, end: reversed ? a : b,
+            let id = closing[i].map { mixed(walls[$0.0].id, walls[$0.1].id) } ?? walls[i].id
+            var wall = Wall(id: id, start: reversed ? b : a, end: reversed ? a : b,
                             lengthOrigin: measured ? .measured : .deduced, inOutline: inOutline)
             // Parede sem nenhum ponto num scan que tem profundidade é 0% vista, e não "sem dado".
-            if hasDepth {
+            if hasDepth, i < walls.count {
                 let c = fitters[i].coverage()
                 (wall.coverage, wall.electricalCoverage) = (c.0 ?? 0, c.1 ?? 0)
             }
@@ -68,7 +72,7 @@ public struct RoomProcessor: Sendable {
         }
         var result = (loop ?? []).map { wall($0.wall, reversed: $0.reversed, inOutline: true) }
         let inLoop = Set((loop ?? []).map(\.wall))
-        result += walls.indices.filter { !inLoop.contains($0) }.map { wall($0, reversed: false, inOutline: false) }
+        result += walls.indices.filter { !inLoop.contains($0) && twin[$0] == nil }.map { wall($0, reversed: false, inOutline: false) }
 
         let floor = floorPeak.value, ceiling = ceilingPeak.value
         let height = if let floor, let ceiling { Measure(ceiling - floor, .measured) }
@@ -89,9 +93,12 @@ public struct RoomProcessor: Sendable {
         }
 
         if loop == nil { warnings.append("O cômodo não fechou. Falta escanear parte das paredes.") }
-        let loose = walls.count - inLoop.count
+        let loose = result.count - inLoop.count
+        for w in result where w.inOutline && !walls.contains(where: { $0.id == w.id }) {
+            warnings.append("Falta a parede \(wallTag(result.firstIndex { $0.id == w.id }!)), de \(String(format: "%.2f", w.length.value).replacingOccurrences(of: ".", with: ",")) m. Ela foi deduzida para fechar o cômodo; confira no local.")
+        }
         if loop != nil, loose > 0 { warnings.append("\(loose) parede(s) fora do contorno principal.") }
-        let unfitted = lines.filter { !$0.fitted }.count
+        let unfitted = walls.indices.filter { twin[$0] == nil && !lines[$0].fitted }.count
         if unfitted > 0 { warnings.append("\(unfitted) parede(s) sem confirmação pela profundidade do LiDAR.") }
         if walls.contains(where: \.isCurved) { warnings.append("Há parede curva, desenhada como reta.") }
         let partial = result.indices.filter { result[$0].coverage.map { $0 < 0.7 } ?? false }
@@ -135,12 +142,63 @@ public struct RoomProcessor: Sendable {
 
     // MARK: Cantos
 
+    /// A mesma parede entregue duas vezes: trechos paralelos, um sobre o outro e a menos de 7 cm, mais finos que qualquer parede.
+    /// Devolve a repetida e a que fica.
+    private func duplicates(_ lines: [WallLine]) -> [Int: Int] {
+        let order = lines.indices.sorted { simd_distance(lines[$0].start, lines[$0].end) > simd_distance(lines[$1].start, lines[$1].end) }
+        var twin: [Int: Int] = [:]
+        for (n, short) in order.enumerated() {
+            twin[short] = order[..<n].first { long in
+                guard twin[long] == nil else { return false }
+                let l = lines[long], length = simd_distance(l.start, l.end), d = (l.end - l.start) / length
+                let ends = [lines[short].start - l.start, lines[short].end - l.start].map { (s: simd_dot($0, d), t: abs(d.x * $0.y - d.y * $0.x)) }
+                let inside = min(length, max(ends[0].s, ends[1].s)) - max(0, min(ends[0].s, ends[1].s))
+                return ends.allSatisfy { $0.t < 0.07 } && inside > 0.8 * simd_distance(lines[short].start, lines[short].end)
+            }
+        }
+        return twin
+    }
+
+    /// Uma sequência de paredes que só não fecha por uma abertura curta, como a ponta de um corredor, ganha a parede que falta.
+    /// Devolve, por reta criada, as duas paredes que ela liga.
+    private func closeGaps(_ lines: inout [WallLine], _ partner: inout [Int?]) -> [Int: (Int, Int)] {
+        var made: [Int: (Int, Int)] = [:]
+        func point(_ e: Int) -> SIMD2<Double> { e % 2 == 0 ? lines[e / 2].start : lines[e / 2].end }
+        for a in partner.indices where partner[a] == nil {
+            var b = a ^ 1, count = 1
+            while let next = partner[b] { b = next ^ 1; count += 1 }
+            guard count >= 3, b > a else { continue }
+            var p = point(a), q = point(b)
+            let da = simd_normalize(p - point(a ^ 1)), db = simd_normalize(q - point(b ^ 1)), along = simd_dot(q - p, da)
+            // Dois lados de um corredor: o mais curto vai até onde o outro foi visto, e a ponta sai em esquadro.
+            if simd_dot(da, db) > 0.985, abs(along) < parameters.maxClosing {
+                if along > 0 { p += da * along } else { q -= db * along }
+            }
+            guard simd_distance(p, q) > 0.05, simd_distance(p, q) <= parameters.maxClosing else { continue }
+            if a % 2 == 0 { lines[a / 2].start = p } else { lines[a / 2].end = p }
+            if b % 2 == 0 { lines[b / 2].start = q } else { lines[b / 2].end = q }
+            made[lines.count] = (a / 2, b / 2)
+            partner[a] = 2 * lines.count
+            partner[b] = 2 * lines.count + 1
+            partner += [a, b]
+            lines.append(WallLine(start: p, end: q, fitted: false))
+        }
+        return made
+    }
+
+    /// Identificador da parede deduzida: o mesmo sempre que ela ligar as mesmas duas.
+    private func mixed(_ a: UUID, _ b: UUID) -> UUID {
+        var out = a.uuid
+        withUnsafeMutableBytes(of: &out) { o in withUnsafeBytes(of: b.uuid) { for i in 0..<16 { o[i] ^= $0[i] } } }
+        return UUID(uuid: out)
+    }
+
     /// Une as pontas próximas e leva cada par à interseção das retas. A ponta 2i é o início da parede i, e 2i+1 o fim.
-    private func joinCorners(_ lines: inout [WallLine]) -> [Int?] {
+    private func joinCorners(_ lines: inout [WallLine], skipping: Set<Int> = []) -> [Int?] {
         let ends = lines.flatMap { [$0.start, $0.end] }
         var pairs: [(a: Int, b: Int, distance: Double)] = []
-        for a in ends.indices {
-            for b in ends.indices where b > a && b / 2 != a / 2 {
+        for a in ends.indices where !skipping.contains(a / 2) {
+            for b in ends.indices where b > a && b / 2 != a / 2 && !skipping.contains(b / 2) {
                 let d = simd_distance(ends[a], ends[b])
                 if d <= parameters.cornerGap { pairs.append((a, b, d)) }
             }

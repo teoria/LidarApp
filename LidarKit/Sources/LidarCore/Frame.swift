@@ -93,6 +93,8 @@ public struct ProcessingParameters: Sendable {
     public var minColumnPoints = 20
     public var minColumnCoverage = 0.3
     public var cornerGap = 0.30
+    /// Maior abertura que o app fecha sozinho, com uma parede deduzida. Cobre a largura de um corredor.
+    public var maxClosing = 1.5
     /// Célula do mapa de cobertura e pontos para contar como vista.
     public var coverageCell = 0.25
     public var minCellPoints: Int32 = 5

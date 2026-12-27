@@ -154,6 +154,15 @@ extension RecordedSession {
         return Surfel.sample(chunks, cell: 0.10)
     }
 
+    /// Mede de novo a partir da mesma gravação, com o que o usuário editou. Vão e ponto que ele apagou não voltam.
+    public func remeasured(_ old: Room) async throws -> Room {
+        var room = try await process(name: old.name)
+        room.electricalPoints = []
+        room.openings.removeAll { o in !old.openings.contains { $0.id == o.id } }
+        room.warnings += old.warnings.filter { $0.hasPrefix("Emenda") }
+        return room.keepingEdits(of: old)
+    }
+
     /// Junta a este cômodo a gravação que o completa. As duas originais ficam intactas: quem chama apaga depois de salvar.
     public func completed(by addition: RecordedSession, room old: Room) async throws -> (session: RecordedSession, room: Room) {
         // O ARKit já se localizou no mapa antigo. O ajuste tira os centímetros que sobram.

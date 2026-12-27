@@ -103,6 +103,14 @@ final class Library {
         return try await finish(session, project(projectID)?.room(room.id) ?? room, in: projectID)
     }
 
+    func remeasure(_ room: Room, in projectID: UUID) async throws -> Room {
+        guard let id = room.sessionID else { return room }
+        let session = try RecordedSession(url: store.sessionURL(projectID, id))
+        let new = try await Task.detached(priority: .userInitiated) { try await session.remeasured(room) }.value
+        upsert(new, in: projectID)
+        return try await finish(session, new, in: projectID)
+    }
+
     private func finish(_ session: RecordedSession, _ room: Room, in projectID: UUID) async throws -> Room {
         // As fotos saem dos quadros brutos, então vêm antes de apagá-los. Sem elas o levantamento continua válido.
         do { try await Task.detached(priority: .userInitiated) { try await session.writeWallPhotos(of: room) }.value }

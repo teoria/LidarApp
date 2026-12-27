@@ -165,3 +165,29 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     try Data("{}".utf8).write(to: folder.appending(path: "\(session.url.lastPathComponent)/roomplan-\(second.manifest.id.uuidString).json"))
     #expect(Set(store.recoverableSessions(project).map(\.manifest.id)) == [first.manifest.id, second.manifest.id])
 }
+
+/// Como na Sala real: a ponta do corredor não foi vista, um lado parou antes, e a mesma parede veio duas vezes.
+@Test func shortGapClosesAsDeducedAndTwinWallGoesAway() async throws {
+    var s = SyntheticRoom()
+    s.corners = [SIMD2(0, 0), SIMD2(4, 0), SIMD2(4, 3), SIMD2(1, 3), SIMD2(1, 6), SIMD2(0, 6)]
+    var scan = s.scan
+    let walls = scan.surfaces.filter { $0.kind == .wall }
+    scan.surfaces.removeAll { $0.id == walls[4].id }
+    let side = scan.surfaces.firstIndex { $0.id == walls[3].id }!  // lado direito, 60 cm mais curto
+    scan.surfaces[side].width -= 0.6
+    scan.surfaces[side].center.z += 0.3
+    var twin = walls[5]
+    twin.id = UUID()
+    twin.width = 2
+    twin.center.x += 0.04
+    scan.surfaces.append(twin)
+    let room = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    #expect(room.isClosed && room.walls.count == 6, "\(room.warnings)")
+    #expect(abs(room.area!.value - 15) < 0.01 && room.area!.origin == .deduced)
+    let end = room.walls.first { w in !walls.contains { $0.id == w.id } }!
+    #expect(abs(end.length.value - 1) < 0.01 && end.lengthOrigin == .deduced && end.coverage == nil)
+    #expect(room.warnings.contains { $0.contains("Falta a parede") && $0.contains("1,00 m") })
+    // Medir de novo não troca o identificador, que segura a trena e os pontos.
+    let again = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    #expect(again.walls.map(\.id) == room.walls.map(\.id))
+}

@@ -11,6 +11,7 @@ struct ReviewView: View {
     @State private var pdf: SharedPDF?
     @State private var error: String?
     @State private var continuing = false
+    @State private var working = false
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -58,6 +59,14 @@ struct ReviewView: View {
                         Task { try? await Task.sleep(for: .seconds(0.1)); library.upsert(room, in: projectID); continuing = true }
                     }
                 } footer: { Text("Comece repassando duas paredes já escaneadas, com o canto entre elas, e siga para o que faltou. O que você já editou é mantido.") }
+            }
+            if hasFrames {
+                Section {
+                    Button("Medir de novo", systemImage: "arrow.clockwise") {
+                        endEditing()
+                        Task { try? await Task.sleep(for: .seconds(0.1)); await remeasure() }
+                    }
+                } footer: { Text("Refaz a planta com a gravação que já está no aparelho, sem escanear. Use depois de atualizar o app. O que você já editou é mantido.") }
             }
 
             Section {
@@ -143,6 +152,8 @@ struct ReviewView: View {
                 if room.openings.isEmpty { Text("Nenhum vão detectado.").foregroundStyle(.secondary) }
             }
         }
+        .disabled(working)
+        .overlay { if working { ProgressView("Medindo de novo…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
         .navigationTitle(room.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -171,6 +182,16 @@ struct ReviewView: View {
 
     private var plaster: Bool { room.hasPlasterCeiling == true }
     private var saved: Room? { library.project(projectID)?.room(room.id) }
+    private var hasFrames: Bool {
+        guard let id = room.sessionID else { return false }
+        return FileManager.default.fileExists(atPath: library.store.sessionURL(projectID, id).appending(path: "frames").path)
+    }
+    private func remeasure() async {
+        working = true
+        defer { working = false }
+        do { room = try await library.remeasure(room, in: projectID) }
+        catch { self.error = error.localizedDescription }
+    }
     private var canContinue: Bool {
         guard RoomCaptureSession.isSupported, let id = room.sessionID else { return false }
         return (try? RecordedSession(url: library.store.sessionURL(projectID, id)))?.canContinue == true
