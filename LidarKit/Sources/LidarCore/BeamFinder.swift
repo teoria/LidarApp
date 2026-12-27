@@ -42,6 +42,31 @@ struct BeamFinder {
         }
         var seen = [Bool](repeating: false, count: level.count), out: [Beam] = [], lowered = 0.0
         let across = SIMD2(-axis.y, axis.x)
+        /// Uma faixa só: viga, moldura ou rebaixo. Falso quando a forma não é nenhum dos três.
+        func take(_ group: [Int]) -> Bool {
+            guard group.count >= 20 else { return false }
+            let points = group.map(center), area = Double(group.count) * Self.cell * Self.cell
+            func range(_ d: SIMD2<Double>) -> (Double, Double) {
+                let v = points.map { simd_dot($0, d) }.sorted(), cut = v.count / 50  // 2% de cada lado: respingo na borda
+                return (v[cut] - Self.cell / 2, v[v.count - 1 - cut] + Self.cell / 2)
+            }
+            var (d, n) = (axis, across), a = range(d), b = range(n)
+            if b.1 - b.0 > a.1 - a.0 { (d, n, a, b) = (n, d, b, a) }
+            let long = a.1 - a.0, wide = b.1 - b.0
+            guard area > 0.55 * long * wide else { return false }
+            let drop = ceiling - median(group.map { level[$0]! })
+            if wide > 0.8 { lowered += area; return true }
+            guard long >= 0.8, long > 2 * wide else { return false }
+            var start = d * a.0 + n * (b.0 + b.1) / 2, end = d * a.1 + n * (b.0 + b.1) / 2
+            // Faixa baixa e estreita encostada na parede em todo o comprimento: moldura, e não viga.
+            let hugging = [start, (start + end) / 2, end].allSatisfy { distance($0, polygon) < wide / 2 + 0.12 }
+            if hugging, wide < 0.25, drop < 0.25 { return true }
+            // A viga vai até a parede: a ponta perto dela encosta.
+            start = extended(start, -d, polygon)
+            end = extended(end, d, polygon)
+            out.append(Beam(id: UUID(), start: start, end: end, width: Measure(wide, .deduced), drop: Measure(drop, .measured), status: .pending))
+            return true
+        }
         for first in level.indices where level[first] != nil && !seen[first] {
             var group = [first], next = 0
             seen[first] = true
@@ -54,28 +79,31 @@ struct BeamFinder {
                 }
             }
             guard group.count >= 20 else { continue }
-            let points = group.map(center), area = Double(group.count) * Self.cell * Self.cell
-            func range(_ d: SIMD2<Double>) -> (Double, Double) {
-                let v = points.map { simd_dot($0, d) }.sorted(), cut = v.count / 50  // 2% de cada lado: respingo na borda
-                return (v[cut] - Self.cell / 2, v[v.count - 1 - cut] + Self.cell / 2)
-            }
-            var (d, n) = (axis, across), a = range(d), b = range(n)
-            if b.1 - b.0 > a.1 - a.0 { (d, n, a, b) = (n, d, b, a) }
-            let long = a.1 - a.0, wide = b.1 - b.0
-            guard area > 0.55 * long * wide else { continue }
-            let drop = ceiling - median(group.map { level[$0]! })
-            if wide > 0.8 { lowered += area; continue }
-            guard long >= 0.8, long > 2 * wide else { continue }
-            var start = d * a.0 + n * (b.0 + b.1) / 2, end = d * a.1 + n * (b.0 + b.1) / 2
-            // Faixa baixa e estreita encostada na parede em todo o comprimento: moldura, e não viga.
-            let hugging = [start, (start + end) / 2, end].allSatisfy { distance($0, polygon) < wide / 2 + 0.12 }
-            if hugging, wide < 0.25, drop < 0.25 { continue }
-            // A viga vai até a parede: a ponta perto dela encosta.
-            start = extended(start, -d, polygon)
-            end = extended(end, d, polygon)
-            out.append(Beam(id: UUID(), start: start, end: end, width: Measure(wide, .deduced), drop: Measure(drop, .measured), status: .pending))
+            if take(group) { continue }
+            // Vigas que se cruzam ou se encontram vêm juntas: separa em faixas retas, numa direção e na outra.
+            let strips = self.strips(group, axis) + self.strips(group, across)
+            if strips.filter({ take($0) }).isEmpty { lowered += Double(group.count) * Self.cell * Self.cell }
         }
         return (out, lowered)
+    }
+
+    /// Pedaços compridos do grupo na direção `d`: os quadradinhos com 80 cm ou mais de vizinhos seguidos nela.
+    private func strips(_ group: [Int], _ d: SIMD2<Double>) -> [[Int]] {
+        let n = SIMD2(-d.y, d.x)
+        func split(_ items: [Int], _ value: (Int) -> Double, _ gap: Double) -> [[Int]] {
+            var out: [[Int]] = [], last = -Double.infinity
+            for (i, v) in items.map({ ($0, value($0)) }).sorted(by: { $0.1 < $1.1 }) {
+                if v - last > gap { out.append([]) }
+                out[out.count - 1].append(i)
+                last = v
+            }
+            return out
+        }
+        func along(_ i: Int) -> Double { simd_dot(center(i), d) }
+        func side(_ i: Int) -> Double { simd_dot(center(i), n) }
+        let rows = Dictionary(grouping: group) { Int((side($0) / Self.cell).rounded(.down)) }.values
+        let long = rows.flatMap { split($0, along, 3 * Self.cell) }.filter { along($0[$0.count - 1]) - along($0[0]) >= 0.8 }.flatMap { $0 }
+        return split(long, side, 1.5 * Self.cell).flatMap { split($0, along, 0.3) }
     }
 
     private func center(_ i: Int) -> SIMD2<Double> { low + (SIMD2(Double(i % columns), Double(i / columns)) + 0.5) * Self.cell }

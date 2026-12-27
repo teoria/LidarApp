@@ -49,6 +49,27 @@ extension Room {
             for o in room.openings.indices where openings[o].wallID == walls[i].id && openings[o].center > old[k] / 2 { room.openings[o].center += grown }
             for e in room.electricalPoints.indices where electricalPoints[e].wallID == walls[i].id && electricalPoints[e].along > old[k] / 2 { room.electricalPoints[e].along += grown }
         }
+        room.beams = beams?.map { moved($0, to: room, loop) }
         return room
+    }
+
+    /// A viga acompanha a parede paralela mais próxima, e a ponta que encostava numa parede continua encostada.
+    private func moved(_ beam: Beam, to room: Room, _ loop: [Int]) -> Beam {
+        let d = beam.direction, middle = (beam.start + beam.end) / 2
+        guard simd_distance(beam.start, beam.end) > 0.01 else { return beam }
+        func away(_ p: SIMD2<Double>, _ w: Wall) -> Double { abs(simd_dot(p - w.start, SIMD2(-w.direction.y, w.direction.x))) }
+        func reach(_ p: SIMD2<Double>, _ w: Wall) -> Double { simd_distance(p, w.start + w.direction * min(max(simd_dot(p - w.start, w.direction), 0), w.length.value)) }
+        var out = beam
+        if let i = loop.filter({ abs(simd_dot(walls[$0].direction, d)) > 0.98 }).min(by: { away(middle, walls[$0]) < away(middle, walls[$1]) }) {
+            let n = SIMD2(-d.y, d.x), shift = n * simd_dot(room.walls[i].start - walls[i].start, n)
+            out.start += shift
+            out.end += shift
+        }
+        for end in [\Beam.start, \.end] {
+            guard let i = loop.min(by: { reach(beam[keyPath: end], walls[$0]) < reach(beam[keyPath: end], walls[$1]) }), reach(beam[keyPath: end], walls[i]) < 0.05 else { continue }
+            let w = room.walls[i], n = SIMD2(-w.direction.y, w.direction.x), slope = simd_dot(d, n)
+            if abs(slope) > 0.3 { out[keyPath: end] += d * (simd_dot(w.start - out[keyPath: end], n) / slope) }
+        }
+        return out
     }
 }
