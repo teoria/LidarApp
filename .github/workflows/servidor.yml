@@ -1,0 +1,35 @@
+name: Servidor
+on:
+  push:
+    branches: [main]
+    paths: ['servidor/**', '.github/workflows/servidor.yml']
+  pull_request:
+    paths: ['servidor/**', '.github/workflows/servidor.yml']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: servidor
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm test
+      # Abre os arquivos com bibliotecas de fora: o servidor não é bom juiz do próprio trabalho.
+      - run: pip install ifcopenshell==0.9.0.post1 ezdxf==1.4.5 pytest
+      - run: node test/amostras.js "$RUNNER_TEMP/amostras" && python test/conferir.py "$RUNNER_TEMP/amostras"
+      - run: |
+          docker build -t servidor .
+          docker run -d --name servidor --read-only --cap-drop ALL -v dados:/dados servidor
+          for i in $(seq 20); do docker exec servidor wget -qO- http://127.0.0.1:3000/saude && break; sleep 1; done
+          docker exec servidor id -un | grep -x node
+          docker stop servidor && docker logs servidor | grep encerrado
