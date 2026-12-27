@@ -27,6 +27,7 @@ func sampleBuilding() -> Project {
     var project = Project(name: "Casa d'Ávila; nº 1"), sala = room("Sala", shift: SIMD3(7, -2, -1.4)), quarto = room("Quarto", width: 3, yaw: 0.7, shift: SIMD3(1, 9, -1.2))
     sala.placement = GravityTransform()
     quarto.placement = quarto.placement(joining: quarto.openings[0].id, to: sala, at: sala.openings[0].id, thickness: 0.15)
+    sala.openings[0].swing = DoorSwing(hingeAtStart: true, inward: true)
     sala.notes = "Infiltração perto da janela.\nPiso de taco solto."
     sala.mouldingHeight = 0.15
     sala.warnings = ["Pouco vista: parede B."]
@@ -50,6 +51,7 @@ func sampleL() -> Room {
         Opening(id: UUID(), wallID: walls[0].id, kind: .door, center: 1, width: Measure(0.8, .deduced), height: Measure(2.1, .deduced), sill: Measure(0, .deduced)),
         Opening(id: UUID(), wallID: walls[5].id, kind: .window, center: 1.7, width: Measure(1.2, .deduced), height: Measure(1, .deduced), sill: Measure(1.1, .deduced)),
     ], ceilingHeight: Measure(2.7, .measured), isClosed: true)
+    r.openings[0].swing = DoorSwing(hingeAtStart: false, inward: false)
     // Uma viga atravessa a sala, a outra corre encostada na parede E.
     r.beams = [r.beam(along: walls[0].id, distance: 1.2, width: 0.2, drop: 0.35), r.beam(along: walls[4].id, distance: 0, width: 0.15, drop: 0.25)].compactMap { $0 }
     r.reviewedAt = Date(timeIntervalSince1970: 0)
@@ -146,6 +148,28 @@ private func area(_ path: CGPath) -> Double {
     #expect(throws: Never.self) { try FloorPlanPDF.render(project: project, room: l, sheet: .electrical) }
     l.beams![0].status = .rejected
     #expect(try !string(FloorPlanPDF.render(project: project, room: l)).contains("0,35"))
+}
+
+@Test func doorLeafOpensToTheChosenSide() throws {
+    var l = sampleL(), door = l.openings[0]
+    // Porta de 0,60 a 1,40 na parede de baixo. De dentro, o início da parede fica à direita.
+    let options = l.swings(of: door)
+    #expect(options.map(\.name) == ["Para dentro, dobradiça à esquerda", "Para dentro, dobradiça à direita", "Para fora, dobradiça à esquerda", "Para fora, dobradiça à direita"])
+    let expected = [(SIMD2(1.4, 0), SIMD2(1.4, 0.8)), (SIMD2(0.6, 0), SIMD2(0.6, 0.8)), (SIMD2(1.4, -0.15), SIMD2(1.4, -0.95)), (SIMD2(0.6, -0.15), SIMD2(0.6, -0.95))]
+    for (option, (hinge, tip)) in zip(options, expected) {
+        door.swing = option.swing
+        l.openings[0] = door
+        let leaf = try #require(l.leaf(door, through: 0.15))
+        #expect(simd_distance(leaf.hinge, hinge) < 1e-9 && simd_distance(leaf.tip, tip) < 1e-9 && abs(simd_distance(leaf.jamb, hinge) - 0.8) < 1e-9)
+        // O arco vai da folha ao batente em 90 graus, e não pelos outros 270.
+        let dxf = try #require(String(data: DXF.render(project: Project(name: "x"), room: l), encoding: .windowsCP1252))
+        let arc = try #require(dxf.firstMatch(of: /ARC\r\n8\r\nPORTAS[\s\S]*?\r\n50\r\n([-\d.]+)\r\n51\r\n([-\d.]+)/))
+        #expect(abs((Double(arc.2)! - Double(arc.1)! + 360).truncatingRemainder(dividingBy: 360) - 90) < 1e-3)
+    }
+    #expect(swingNote([l]).contains("foi informado na revisão"))
+    l.openings[0].swing = nil
+    #expect(l.leaf(l.openings[0], through: 0.15) == nil && swingNote([l]).contains("não é informado"))
+    #expect(swingNote(sampleBuilding().floors[0].rooms).contains("só nas portas"))
 }
 
 @Test func roomsJoinThroughDoor() {

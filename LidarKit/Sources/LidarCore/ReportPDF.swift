@@ -104,9 +104,9 @@ public enum ReportPDF {
             line(thicknessNote([bodies]), 8, color: gray)
             if !room.openings.isEmpty {
                 heading("Portas, janelas e vãos", 10)
-                table(["Vão", "Parede", "Largura (m)", "Altura (m)", "Peitoril (m)"], FloorPlanPDF.tagged(room.openings).map { tag, o in
-                    [tag, room.walls.firstIndex { $0.id == o.wallID }.map(wallTag) ?? "", metres(o.width), metres(o.height), o.kind == .window ? metres(o.sill) : ""]
-                }, [0.2, 0.2, 0.2, 0.2, 0.2])
+                table(["Vão", "Parede", "Largura (m)", "Altura (m)", "Peitoril (m)", "Abertura"], FloorPlanPDF.tagged(room.openings).map { tag, o in
+                    [tag, room.walls.firstIndex { $0.id == o.wallID }.map(wallTag) ?? "", metres(o.width), metres(o.height), o.kind == .window ? metres(o.sill) : "", room.swingName(o) ?? ""]
+                }, [0.09, 0.11, 0.15, 0.14, 0.15, 0.36])
             }
             let beams = room.drawnBeams
             if !beams.isEmpty {

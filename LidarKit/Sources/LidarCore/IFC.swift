@@ -97,7 +97,7 @@ public enum IFC {
                             : add("IFCWINDOW(\(guid(o.id)),$,\(text(tag)),$,$,\(own),\(shape),$,\(size),.WINDOW.,.NOTDEFINED.,$)")
                         _ = add("IFCRELFILLSELEMENT(\(guid()),$,$,$,\(hole),\(part))")
                         elements.append(part)
-                        describe(part, [("Origem da largura", o.width.origin.rawValue), ("Origem da altura", o.height.origin.rawValue)])
+                        describe(part, [("Origem da largura", o.width.origin.rawValue), ("Origem da altura", o.height.origin.rawValue)] + (room.swingName(o).map { [("Abertura", $0)] } ?? []))
                     }
                 }
                 for (i, b) in room.drawnBeams.enumerated() where b.drop.value < h {

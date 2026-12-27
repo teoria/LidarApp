@@ -45,21 +45,28 @@ public enum DXF {
         let bodies = wallBodies(rooms)
         for (a, b) in outerEdges(wallMass(rooms, bodies), rooms.flatMap(\.walls)) { line(a, b, "PAREDES-EXTERNA") }
         for (room, bodies) in zip(rooms, bodies) {
-            for (wall, body) in zip(room.walls, bodies) where wall.length.value > 1e-6 {
+            for (wall, solid) in zip(room.walls, bodies) where wall.length.value > 1e-6 {
                 let d = wall.direction, n = SIMD2(-d.y, d.x)
                 let layer = wall.lengthOrigin == .deduced ? "PAREDES-DEDUZIDAS" : "PAREDES"
                 var from = 0.0
                 for (o, a, b) in room.holes(in: wall) {
                     line(wall.start + d * min(from, a), wall.start + d * a, layer)
                     let own = switch o.kind { case .door: "PORTAS"; case .window: "JANELAS"; case .opening: "VAOS" }
-                    for out in [0, body.through(a, b)] { line(wall.start + d * a + body.outward * out, wall.start + d * b + body.outward * out, own) }
+                    for out in [0, solid.through(a, b)] { line(wall.start + d * a + solid.outward * out, wall.start + d * b + solid.outward * out, own) }
+                    if let leaf = room.leaf(o, through: solid.through(a, b)) {
+                        line(leaf.hinge, leaf.tip, own)
+                        let t = leaf.tip - leaf.hinge, j = leaf.jamb - leaf.hinge, angles = [t, j].map { atan2($0.y, $0.x) * 180 / .pi }
+                        // O arco do DXF é sempre anti-horário.
+                        let (from, to) = t.x * j.y - t.y * j.x > 0 ? (angles[0], angles[1]) : (angles[1], angles[0])
+                        body += pair(0, "ARC") + pair(8, own) + point(leaf.hinge) + pair(40, number(simd_length(t))) + pair(50, number(from)) + pair(51, number(to))
+                    }
                     let sill = o.kind == .window ? " / \(metres(o.sill))" : ""
                     text("\(metres(o.width)) x \(metres(o.height))\(sill)", wall.start + d * (a + b) / 2 + n * 0.12, own, size: 0.07, angle: reading(d))
                     from = max(from, b)
                 }
                 line(wall.start + d * from, wall.end, layer)
                 // Cota fora do cômodo, ou só o número por dentro quando há vizinhos.
-                let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", clear = body.pieces.map(\.depth).max()!, off = n * -(clear + 0.25)
+                let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", clear = solid.pieces.map(\.depth).max()!, off = n * -(clear + 0.25)
                 if rooms.count > 1 {
                     text(metres(wall.length), (wall.start + wall.end) / 2 + n * 0.25, dimension, size: 0.08, angle: reading(d))
                     continue
@@ -73,14 +80,18 @@ public enum DXF {
                 let p = beam.footprint
                 line(p[0], p[1], "VIGAS")
                 line(p[2], p[3], "VIGAS")
-                text(beam.label, (beam.start + beam.end) / 2 - SIMD2(0, 0.03), "VIGAS", size: 0.07, angle: reading(beam.direction))
+                // Junto a uma parede, o texto passa para depois da medida do vão e da cota.
+                let middle = (beam.start + beam.end) / 2, wall = room.walls.map { distance(middle, $0.start, $0.end) }.min() ?? .infinity
+                var side = SIMD2(-beam.direction.y, beam.direction.x)
+                if simd_dot(room.labelSpot() - middle, side) < 0 { side = -side }
+                text(beam.label, wall < beam.width.value / 2 + 0.2 ? middle + side * (0.45 - wall) : middle - SIMD2(0, 0.03), "VIGAS", size: 0.07, angle: reading(beam.direction))
             }
             for mark in room.electricalPoints where mark.status != .rejected {
                 guard let p = mark.position(in: room) else { continue }
                 body += pair(0, "CIRCLE") + pair(8, "ELETRICA") + point(p) + pair(40, "0.05")
                 text("\(mark.kind.name) h \(metres(mark.height))", p + SIMD2(0, 0.08), "ELETRICA", size: 0.07)
             }
-            let middle = room.labelSpot
+            let middle = room.labelSpot(points: true)
             text(room.name, middle, "TEXTOS", size: 0.18)
             if let area = room.area { text("A = \(metres(area)) m2", middle - SIMD2(0, 0.22), "TEXTOS") }
             text("PD = \(metres(room.ceilingHeight)) m", middle - SIMD2(0, 0.38), "TEXTOS")

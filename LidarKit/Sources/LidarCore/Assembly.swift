@@ -267,3 +267,34 @@ extension Project {
 func thicknessNote(_ bodies: [[WallBody]]) -> String {
     bodies.joined().contains { $0.thickness.origin == .deduced } ? "Espessura de 15 cm assumida onde não foi medida." : "Espessura das paredes medida ou digitada."
 }
+
+// MARK: Abertura das portas
+
+extension Room {
+    /// Folha aberta a 90 graus: dobradiça, ponta da folha e batente do outro lado. Vazio quando o sentido não foi informado.
+    /// `through`: da face interna até a outra. A porta que abre para fora tem a dobradiça lá.
+    func leaf(_ o: Opening, through: Double) -> (hinge: SIMD2<Double>, tip: SIMD2<Double>, jamb: SIMD2<Double>)? {
+        guard o.kind == .door, let swing = o.swing, let w = walls.first(where: { $0.id == o.wallID }), let hole = holes(in: w).first(where: { $0.opening.id == o.id }) else { return nil }
+        let into = inward(w), face = w.start - into * (swing.inward ? 0 : through)
+        let (a, b) = swing.hingeAtStart ? (hole.from, hole.to) : (hole.to, hole.from)
+        let hinge = face + w.direction * a
+        return (hinge, hinge + into * (swing.inward ? 1 : -1) * (hole.to - hole.from), face + w.direction * b)
+    }
+
+    /// As quatro aberturas possíveis, como quem está dentro do cômodo de frente para a porta as vê.
+    public func swings(of o: Opening) -> [(swing: DoorSwing, name: String)] {
+        // De dentro, o início da parede do contorno fica à direita.
+        let w = walls.first { $0.id == o.wallID }, startAtRight = w.map { simd_dot(inward($0), SIMD2(-$0.direction.y, $0.direction.x)) > 0 } ?? true
+        return [true, false].flatMap { into in [false, true].map { right in
+            (DoorSwing(hingeAtStart: right == startAtRight, inward: into), "\(into ? "Para dentro" : "Para fora"), dobradiça à \(right ? "direita" : "esquerda")")
+        } }
+    }
+    func swingName(_ o: Opening) -> String? { o.kind == .door ? swings(of: o).first { $0.swing == o.swing }?.name ?? "Não informada" : nil }
+}
+
+/// Frase da planta sobre a abertura das portas. Sem porta, não há o que dizer.
+func swingNote(_ rooms: [Room]) -> String {
+    let doors = rooms.flatMap(\.openings).filter { $0.kind == .door }, known = doors.filter { $0.swing != nil }.count
+    if doors.isEmpty { return "" }
+    return known == 0 ? "O sentido de abertura das portas não é informado." : known == doors.count ? "O sentido de abertura das portas foi informado na revisão." : "O sentido de abertura aparece só nas portas em que foi informado."
+}

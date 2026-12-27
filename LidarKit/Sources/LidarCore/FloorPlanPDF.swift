@@ -63,7 +63,13 @@ public struct FloorPlanPDF {
         let d = longest.direction
         func turned(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * d.x + p.y * d.y, -p.x * d.y + p.y * d.x) }
         let bodies = wallBodies(rooms), mass = wallMass(rooms, bodies)
-        let ends = walls.flatMap { [turned($0.start), turned($0.end)] } + bodies.joined().flatMap(\.footprint).map(turned)
+        var ends = walls.flatMap { [turned($0.start), turned($0.end)] } + bodies.joined().flatMap(\.footprint).map(turned)
+        // A folha de uma porta que abre para fora também tem de caber.
+        if kind != .ceiling {
+            for (room, own) in zip(rooms, bodies) { for (w, body) in zip(room.walls, own) { for hole in room.holes(in: w) {
+                if let leaf = room.leaf(hole.opening, through: body.through(hole.from, hole.to)) { ends.append(turned(leaf.tip)) }
+            } } }
+        }
         let low = ends.reduce(ends[0], simd_min), high = ends.reduce(ends[0], simd_max)
         let (sheet, block, area) = frame(style, c)
         let scale = style.fitting(high - low, in: area.size), k = 1000 / Double(scale) * mm
@@ -97,11 +103,11 @@ public struct FloorPlanPDF {
                 for (wall, body) in zip(room.walls, bodies) { if floor == nil { dimension(wall, body.pieces.map(\.depth).max()! * k, at, c) } else { along(wall, room, metres(wall.length), 6.5, color(wall.lengthOrigin), at, c) } }
                 for (tag, o) in own { if let w = room.walls.first(where: { $0.id == o.wallID }) { label(tag, o, w, at, c) } }
             case .electrical:
-                for point in room.electricalPoints where point.status != .rejected { draw(point, room, at, c) }
+                for point in room.electricalPoints where point.status != .rejected { draw(point, room, at, c, kind) }
             case .ceiling:
                 for point in room.electricalPoints where point.status != .rejected && point.wallID == nil {
                     offsets(point, room, at, c)
-                    draw(point, room, at, c)
+                    draw(point, room, at, c, kind)
                 }
             }
             if kind == .electrical, floor == nil { continue }
@@ -112,7 +118,7 @@ public struct FloorPlanPDF {
                 }
                 continue
             }
-            let p = at(room.labelSpot)
+            let p = at(room.labelSpot(points: kind == .electrical))
             if room.isClosed || floor != nil { text(room.name, p.offset(0, 5), floor == nil ? 11 : 9, bold: true, align: 0.5, width: 60 * mm, c) }
             if kind != .electrical, let area = room.area {
                 text("A = \(metres(area)) m²", p.offset(0, -7), 9, color: color(area.origin), align: 0.5, c)
@@ -195,6 +201,15 @@ public struct FloorPlanPDF {
             case .window: for out in [0, far * 0.42, far * 0.58, far] { line(a, b, 0.5, out: out) }
             case .door, .opening: for out in [0, far] { line(a, b, 0.4, out: out, dash: [3, 2]) }
             }
+            // A planta de forro mostra o teto, e a folha não chega lá.
+            if kind != .ceiling, let leaf = room.leaf(o, through: far) {
+                let h = at(leaf.hinge), t = at(leaf.tip), j = at(leaf.jamb), from = atan2(t.y - h.y, t.x - h.x), to = atan2(j.y - h.y, j.x - h.x)
+                c.setLineWidth(1.2)
+                c.strokeLineSegments(between: [h, t])
+                c.setLineWidth(0.4)
+                c.addArc(center: h, radius: hypot(t.x - h.x, t.y - h.y), startAngle: from, endAngle: to, clockwise: sin(to - from) < 0)
+                c.strokePath()
+            }
             c.setStrokeColor(stroke)
             from = max(from, b)
         }
@@ -212,7 +227,7 @@ public struct FloorPlanPDF {
         // No meio, ou fora dele quando outra viga cruza ali.
         let others = room.drawnBeams.filter { $0.id != beam.id }
         let spot = [0.5, 0.25, 0.75].map { beam.start + (beam.end - beam.start) * $0 }.first { s in others.allSatisfy { distance(s, $0.start, $0.end) > 0.6 } } ?? (beam.start + beam.end) / 2
-        let q = at(spot), wide = beam.width.value * k, angle = reading(at(beam.start), at(beam.end)), clear = at(room.labelSpot)
+        let q = at(spot), wide = beam.width.value * k, angle = reading(at(beam.start), at(beam.end)), clear = at(room.labelSpot())
         // Dentro das linhas quando cabe. Junto a uma parede ficam a cota e a letra do vão, e o texto passa para o lado do cômodo.
         let wall = room.walls.map { distance(spot, $0.start, $0.end) }.min() ?? .infinity, tight = wall < beam.width.value / 2 + 0.2
         let shift = max(wide / 2 + 3, tight ? 20 - wall * k : 0)
@@ -289,11 +304,11 @@ public struct FloorPlanPDF {
 
     // MARK: Pontos elétricos
 
-    private static func draw(_ point: ElectricalPoint, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+    private static func draw(_ point: ElectricalPoint, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext, _ kind: Sheet) {
         guard let position = point.position(in: room) else { return }
         let p = at(position), wall = room.walls.first { $0.id == point.wallID }
         // No teto o texto fica do lado oposto ao da cota.
-        let n = wall.map { normal(at($0.start), at($0.end)) } ?? CGPoint(x: 0, y: feet(point, room).contains { at($0.foot).y > p.y + 5 } ? -1 : 1)
+        let n = wall.map { normal(at($0.start), at($0.end)) } ?? CGPoint(x: 0, y: kind == .ceiling && feet(point, room).contains { at($0.foot).y > p.y + 5 } ? -1 : 1)
         let ink = point.status == .confirmed ? black : deducedColor
         symbol(point.kind, height: point.height.value, wall == nil ? p : p.offset(n.x, n.y), n, ink, c)
         var note = "h \(metres(point.height))"
@@ -476,7 +491,7 @@ public struct FloorPlanPDF {
         let notes = """
         Erro esperado de 1 a 2 cm\(floor == nil ? "" : " dentro de cada cômodo; entre cômodos pode ser maior"). Confira com trena as medidas críticas, como marcenaria e esquadrias.
 
-        \(rooms.contains { !$0.drawnBeams.isEmpty } ? "Tracejado: viga, largura x altura abaixo do teto. " : "")\(kind == .ceiling ? "O teto é representado plano fora das vigas indicadas. O que há acima do forro não foi medido." : "As cotas são da face interna das paredes. \(thickness) O sentido de abertura das portas não é informado.")
+        \(rooms.contains { !$0.drawnBeams.isEmpty } ? "Tracejado: viga, largura x altura abaixo do teto. " : "")\(kind == .ceiling ? "O teto é representado plano fora das vigas indicadas. O que há acima do forro não foi medido." : "As cotas são da face interna das paredes. \(thickness) \(swingNote(rooms))")
 
         Este desenho não representa fiação, tubulação nem estrutura embutida. A responsabilidade técnica é do profissional que assina.
         """

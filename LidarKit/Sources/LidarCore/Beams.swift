@@ -40,10 +40,12 @@ extension Room {
         (beams ?? []).filter { $0.status != .rejected && simd_distance($0.start, $0.end) > 0.01 && $0.width.value > 0 && $0.drop.value > 0 }
     }
 
-    /// Lugar do nome: longe das paredes e das vigas.
-    var labelSpot: SIMD2<Double> {
+    /// Lugar do nome: longe das paredes, das vigas e das portas que abrem para dentro. Com `points`, também dos pontos do teto.
+    func labelSpot(points: Bool = false) -> SIMD2<Double> {
         guard isClosed else { return walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, walls.count)) }
-        return interiorPoint(outline.map(\.start), avoiding: drawnBeams.map { ($0.start, $0.end) })
+        let leaves = openings.filter { $0.swing?.inward == true }.compactMap { leaf($0, through: 0) }
+        let marks = points ? electricalPoints.filter { $0.wallID == nil && $0.status != .rejected }.map { ($0.ceilingPosition, $0.ceilingPosition) } : []
+        return interiorPoint(outline.map(\.start), avoiding: drawnBeams.map { ($0.start, $0.end) } + leaves.flatMap { [($0.hinge, $0.tip), ($0.tip, $0.jamb)] } + marks)
     }
 
     /// Viga acrescentada à mão, paralela a uma parede e de um lado a outro do cômodo. A distância vai da parede até a face mais próxima da viga.

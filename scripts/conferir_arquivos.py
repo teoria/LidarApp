@@ -41,6 +41,7 @@ for name in ["terreo.dxf", "l-planta.dxf"]:
     assert not errors, [e.message for e in errors]
     for layer in ["PAREDES-EXTERNA", "VIGAS"]:
         assert drawing.modelspace().query(f'LINE[layer=="{layer}"]'), f"falta a camada {layer}"
+    assert len(drawing.modelspace().query('ARC[layer=="PORTAS"]')) == 1, "falta o arco da porta"
 drawing = ezdxf.readfile(folder / "terreo.dxf")
 assert any("Quarto" in t.dxf.text for t in drawing.modelspace().query("TEXT"))
 print("IFC e DXF conferidos")

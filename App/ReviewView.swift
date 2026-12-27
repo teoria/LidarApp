@@ -151,7 +151,7 @@ struct ReviewView: View {
                 } footer: { Text("Elétrica, forro, corte, elevações, DXF e planilha.") }
             }
 
-            Section("Portas e janelas") {
+            Section {
                 let tags = Dictionary(uniqueKeysWithValues: FloorPlanPDF.tagged(room.openings).map { ($0.1.id, $0.0) })
                 ForEach($room.openings) { $opening in
                     VStack {
@@ -163,10 +163,19 @@ struct ReviewView: View {
                         measure("Largura", $opening.width)
                         measure("Altura", $opening.height)
                         if opening.kind == .window { measure("Peitoril", $opening.sill) }
+                        if opening.kind == .door {
+                            let options = room.swings(of: opening)
+                            Picker("Abre", selection: Binding(get: { options.firstIndex { $0.swing == opening.swing } }, set: { opening.swing = $0.map { options[$0].swing } })) {
+                                Text("Não informado").tag(Int?.none)
+                                ForEach(options.indices, id: \.self) { Text(options[$0].name).tag(Optional($0)) }
+                            }
+                        }
                     }
                 }
                 .onDelete { room.openings.remove(atOffsets: $0) }
                 if room.openings.isEmpty { Text("Nenhum vão detectado.").foregroundStyle(.secondary) }
+            } header: { Text("Portas e janelas") } footer: {
+                if room.openings.contains(where: { $0.kind == .door }) { Text("O sensor não vê para que lado a porta abre. Fique dentro do cômodo, de frente para a porta fechada, e escolha.") }
             }
         }
         .disabled(working)
