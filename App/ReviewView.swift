@@ -199,11 +199,14 @@ struct ReviewView: View {
         .toolbar {
             // O teclado decimal não tem tecla de retorno, e o valor só entra quando o campo perde o foco.
             ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } }
-            ToolbarItem(placement: .bottomBar) {
-                Button("Concluir revisão e emitir PDF") {
-                    endEditing()
-                    Task { try? await Task.sleep(for: .seconds(0.1)); emit() }  // deixa o campo em edição gravar
-                }.buttonStyle(.borderedProminent)
+            ToolbarItemGroup(placement: .bottomBar) {
+                Button("Exportar PDF") { afterEditing(export) }
+                Spacer()
+                if room.reviewedAt == nil {
+                    Button("Concluir revisão") { afterEditing(conclude) }.buttonStyle(.borderedProminent)
+                } else {
+                    Button("Revisão concluída") {}.disabled(true)
+                }
             }
         }
         .onDisappear {
@@ -333,12 +336,23 @@ struct ReviewView: View {
         }
     }
 
-    private func emit() {
-        guard let project = library.project(projectID) else { return }
+    /// O campo em edição só grava o valor quando perde o foco.
+    private func afterEditing(_ action: @escaping () -> Void) {
+        endEditing()
+        Task { try? await Task.sleep(for: .seconds(0.1)); action() }
+    }
+
+    private func conclude() {
         // Revisado quer dizer sem pergunta em aberto.
         guard room.beams?.contains(where: { $0.status == .pending }) != true else { error = FloorPlanError.pendingBeams.localizedDescription; return }
         room.reviewedAt = Date()
         library.upsert(room, in: projectID)
+    }
+
+    private func export() {
+        guard room.reviewedAt != nil else { error = "Conclua a revisão antes de exportar o PDF."; return }
+        library.upsert(room, in: projectID)
+        guard let project = library.project(projectID) else { return }
         do {
             let safe = room.name.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: "-")
             let url = library.store.url(projectID).appending(path: "Planta - \(safe).pdf")

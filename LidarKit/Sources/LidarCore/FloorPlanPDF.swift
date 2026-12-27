@@ -135,7 +135,7 @@ public struct FloorPlanPDF {
                     text(wallTag(i), p.offset(n.x * 9, n.y * 9 - 3), 9, bold: true, color: gray, align: 0.5, c)
                 }
             }
-            previewStamp(sheet, c)
+            if !rooms.allSatisfy({ $0.reviewedAt != nil }) { previewStamp(sheet, c) }
         }
         titleBlock(block, project, rooms, floor, kind, tags, thicknessNote(bodies), scale, style, date, c)
         c.endPDFPage()

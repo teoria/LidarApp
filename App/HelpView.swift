@@ -335,7 +335,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "Prepare o scan", icon: "2.circle", text: "Toque em Escanear cômodo, escolha o nome e toque em Começar."),
                 HelpItem(title: "Dê a volta no cômodo", icon: "3.circle", text: "Ande devagar, com o iPhone virado para as paredes, e termine onde começou. Depois toque em Finalizar."),
                 HelpItem(title: "Revise", icon: "4.circle", text: "Leia as Pendências, confira duas ou três paredes com a trena e corrija portas e janelas."),
-                HelpItem(title: "Emita a planta", icon: "5.circle", text: "Toque em Concluir revisão e emitir PDF. Os outros desenhos ficam em Documentos."),
+                HelpItem(title: "Emita a planta", icon: "5.circle", text: "Toque em Concluir revisão e depois em Exportar PDF. Os outros desenhos ficam em Documentos."),
             ]),
             HelpSection(title: "Bom saber", items: [
                 HelpItem(title: "As linhas brancas são só um esboço", icon: "scribble", text: "Elas aparecem ao vivo para guiar você. A medida final é calculada com a profundidade do LiDAR depois de Finalizar."),
@@ -495,7 +495,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         ]
         case .documentos: [
             HelpSection(title: "Antes de emitir", items: [
-                HelpItem(title: "Conclua a revisão", icon: "checklist", text: "Cada cômodo precisa passar por Concluir revisão e emitir PDF."),
+                HelpItem(title: "Conclua a revisão", icon: "checklist", text: "Cada cômodo precisa passar por Concluir revisão."),
                 HelpItem(title: "Posicione os cômodos", icon: "square.grid.2x2", text: "A planta única só mostra os que já estão na Planta do andar."),
                 HelpItem(title: "Preencha a prancha", icon: "signature", text: "Em Prancha e responsável, escolha papel e escala e diga quem assina."),
             ]),

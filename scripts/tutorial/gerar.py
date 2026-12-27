@@ -26,7 +26,7 @@ SCENES = [
     ("continuar", "Faltou uma parede?", ["Na revisão, toque em Continuar gravação.", "Comece por duas paredes prontas, com o canto entre elas.", "Depois siga para o que faltou. O que você já editou fica."]),
     ("consertos", "O que fazer em cada caso", ["Poucos centímetros de diferença? Digite a trena e toque em Ajustar a planta.", "Parede mais baixa que as outras? Toque em Completar até o piso.", "Atualizou o app? Medir de novo refaz a conta, sem escanear.", "A planta saiu torta? Aí sim, escaneie de novo, mais devagar."]),
     ("vidro", "Vidro e espelho", ["Vidro, espelho e tijolo de vidro enganam o sensor.", "Nessas paredes, use a trena."]),
-    ("entrega", "Entregue", ["Toque em Concluir revisão para emitir o PDF.", "Ficou com dúvida? Toque em Ajuda, na tela Projetos."]),
+    ("entrega", "Entregue", ["Toque em Concluir revisão e depois em Exportar PDF.", "Ficou com dúvida? Toque em Ajuda, na tela Projetos."]),
 ]
 
 ROOM = [(0, 0), (4.2, 0), (4.2, 1.8), (2.6, 1.8), (2.6, 3.4), (0, 3.4)]

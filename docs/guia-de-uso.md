@@ -21,7 +21,7 @@ O app mede cômodos com o LiDAR do iPhone Pro (12 Pro ou mais novo) ou do iPad P
 4. Toque em **Começar** e dê a volta no cômodo, devagar.
 5. Volte ao ponto de partida e toque em **Finalizar**. O app mostra “Medindo as paredes…” e abre a revisão.
 6. Na revisão, leia as **Pendências**, confira algumas paredes com a trena e corrija portas e janelas.
-7. Toque em **Concluir revisão e emitir PDF**.
+7. Toque em **Concluir revisão**. Para a planta em PDF, toque em **Exportar PDF**.
 
 **As linhas brancas são só um esboço.** Durante o scan, o iPhone desenha linhas brancas sobre as paredes. Elas servem para guiar você. A medida final é calculada depois de Finalizar, com a profundidade do LiDAR. Por isso, não se preocupe se uma linha parecer um pouco fora do lugar.
 
@@ -339,4 +339,4 @@ Para o vídeo aparecer na ajuda, salve o arquivo como `App/tutorial.mp4` e compi
 | **7.** 1:38 a 2:08 | Planta com uma parede faltando. Continuar gravação. Desenho do canto. A planta fecha. | “Faltou uma parede? Toque em Continuar gravação. Comece por duas paredes prontas, com o canto entre elas. Depois siga para o que faltou.” |
 | **8.** 2:08 a 2:22 | Ajustar a planta pela trena. Em seguida, uma planta torta e o botão Escanear cômodo. | “Diferença pequena? Ajuste pela trena. A planta saiu torta? Escaneie de novo, mais devagar.” |
 | **9.** 2:22 a 2:32 | Espelho e porta de vidro, com a trena na frente. | “Vidro e espelho enganam o sensor. Ali, use a trena.” |
-| **10.** 2:32 a 2:42 | Concluir revisão e emitir PDF. A planta. A tela Ajuda. | “Conclua a revisão e envie o PDF. Ficou com dúvida? Toque em Ajuda.” |
+| **10.** 2:32 a 2:42 | Concluir revisão, depois Exportar PDF. A planta. A tela Ajuda. | “Conclua a revisão e envie o PDF. Ficou com dúvida? Toque em Ajuda.” |
