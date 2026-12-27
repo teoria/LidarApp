@@ -108,6 +108,13 @@ public enum ReportPDF {
                     [tag, room.walls.firstIndex { $0.id == o.wallID }.map(wallTag) ?? "", metres(o.width), metres(o.height), o.kind == .window ? metres(o.sill) : ""]
                 }, [0.2, 0.2, 0.2, 0.2, 0.2])
             }
+            let beams = room.drawnBeams
+            if !beams.isEmpty {
+                heading("Vigas", 10)
+                table(["Nº", "Largura (m)", "Altura (m)", "Posição", "Situação"], beams.enumerated().map { i, b in
+                    ["\(i + 1)", metres(b.width), metres(b.drop), room.place(of: b), b.status.rawValue]
+                }, [0.06, 0.14, 0.14, 0.5, 0.16])
+            }
             let points = room.electricalPoints.filter { $0.status != .rejected }
             if !points.isEmpty {
                 heading("Pontos elétricos visíveis", 10)

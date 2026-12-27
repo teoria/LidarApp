@@ -10,6 +10,7 @@ extension FloorPlanPDF {
         if !preview {
             guard room.reviewedAt != nil else { throw FloorPlanError.notReviewed }
             guard room.pointsAreConfirmed else { throw FloorPlanError.pendingPoints }
+            guard room.beamsAreConfirmed else { throw FloorPlanError.pendingBeams }
         }
         let walls = room.outline.filter { $0.length.value > 0.05 }, height = room.ceilingHeight
         guard let longest = walls.map(\.length.value).max(), height.value > 0 else { throw FloorPlanError.nothingToDraw }
@@ -61,6 +62,20 @@ extension FloorPlanPDF {
                 c.setLineWidth(0.8)
                 c.strokeLineSegments(between: [at(0, height.value - m), at(length, height.value - m)])
                 plate("moldura \(metres(m))", CGPoint(x: frame.minX + 14 * mm, y: frame.maxY - m * k - 9), 7, gray, c)
+            }
+
+            // Vigas que chegam a esta parede, ou que correm encostadas nela.
+            for beam in room.drawnBeams {
+                guard let e = beam.extent(from: wall.start, along: wall.direction, within: 0.1), min(e.to, length) - max(e.from, 0) > 0.02 else { continue }
+                let from = max(e.from, 0), to = min(e.to, length), corner = at(to, max(0, height.value - beam.drop.value)), pending = beam.status == .pending
+                let r = CGRect(x: corner.x, y: corner.y, width: (to - from) * k, height: frame.maxY - corner.y)
+                c.setFillColor(CGColor(gray: 0.85, alpha: 0.85))
+                if !pending { c.fill(r) }
+                c.setStrokeColor(pending ? deducedColor : black)
+                c.setLineWidth(1)
+                c.stroke(r)
+                let half = textWidth(beam.label, 7) / 2 + 4
+                plate(beam.label, CGPoint(x: min(max(r.midX, frame.minX + half), max(frame.maxX - half, frame.minX + half)), y: r.minY - 10), 7, pending ? deducedColor : color(beam.origin), c)
             }
 
             if let gap = wall.gap {
@@ -133,11 +148,11 @@ extension FloorPlanPDF {
     }
 
     /// Texto centrado sobre fundo claro, legível em cima da foto.
-    static func plate(_ s: String, _ p: CGPoint, _ size: CGFloat, _ ink: CGColor, _ c: CGContext) {
+    static func plate(_ s: String, _ p: CGPoint, _ size: CGFloat, bold: Bool = false, _ ink: CGColor, _ c: CGContext) {
         let width = textWidth(s, size) + 4
         c.setFillColor(CGColor(gray: 1, alpha: 0.85))
         c.fill(CGRect(x: p.x - width / 2, y: p.y - 2, width: width, height: size + 2))
-        text(s, p, size, color: ink, align: 0.5, c)
+        text(s, p, size, bold: bold, color: ink, align: 0.5, c)
     }
 
     /// Cota horizontal ou vertical com o valor no meio. Trecho estreito leva o texto para baixo da linha.

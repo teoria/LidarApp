@@ -13,6 +13,8 @@ private func room(_ name: String, width: Double = 4, depth: Double = 3, height: 
         Opening(id: UUID(), wallID: walls[0].id, kind: .door, center: 1, width: Measure(0.8, .deduced), height: Measure(2.1, .deduced), sill: Measure(0, .deduced)),
         Opening(id: UUID(), wallID: walls[2].id, kind: .window, center: 2, width: Measure(1.2, .deduced), height: Measure(1, .deduced), sill: Measure(1.1, .deduced)),
     ], ceilingHeight: Measure(height, .measured), isClosed: true)
+    // Viga encostada na parede do fundo, sobre a janela.
+    r.beams = [Beam(id: UUID(), start: SIMD2(0, depth - 0.1), end: SIMD2(width, depth - 0.1), width: Measure(0.2, .measured), drop: Measure(0.3, .deduced), status: .confirmed)]
     r.electricalPoints = [ElectricalPoint(kind: .outlet, wallID: walls[1].id, along: 1, height: Measure(0.3, .measured), status: .confirmed),
                           ElectricalPoint(kind: .ceilingLight, wallID: nil, ceilingPosition: SIMD2(1.5, 1), height: Measure(height, .measured), status: .confirmed)]
     r.reviewedAt = Date(timeIntervalSince1970: 0)
@@ -48,6 +50,8 @@ func sampleL() -> Room {
         Opening(id: UUID(), wallID: walls[0].id, kind: .door, center: 1, width: Measure(0.8, .deduced), height: Measure(2.1, .deduced), sill: Measure(0, .deduced)),
         Opening(id: UUID(), wallID: walls[5].id, kind: .window, center: 1.7, width: Measure(1.2, .deduced), height: Measure(1, .deduced), sill: Measure(1.1, .deduced)),
     ], ceilingHeight: Measure(2.7, .measured), isClosed: true)
+    // Uma viga atravessa a sala, a outra corre encostada na parede E.
+    r.beams = [r.beam(along: walls[0].id, distance: 1.2, width: 0.2, drop: 0.35), r.beam(along: walls[4].id, distance: 0, width: 0.15, drop: 0.25)].compactMap { $0 }
     r.reviewedAt = Date(timeIntervalSince1970: 0)
     return r
 }
@@ -110,6 +114,38 @@ private func area(_ path: CGPath) -> Double {
     #expect(dxf.contains("8\r\nPAREDES-EXTERNA") && dxf.contains("15 cm assumida"))
     let plan = PDFDocument(data: try FloorPlanPDF.render(project: project, room: sala))?.string ?? ""
     #expect(plan.contains("assumida") && !plan.contains("A espessura não foi medida"))
+}
+
+@Test func beamsFollowTheRoomAndNeedAnswer() throws {
+    var l = sampleL()
+    // Paralela à parede A, a 1,20 m: vai de um lado a outro, na parte larga do L.
+    let across = try #require(l.beams?.first)
+    #expect(l.beams?.count == 2 && abs(simd_distance(across.start, across.end) - 4.2) < 1e-9 && abs(across.start.y - 1.3) < 1e-9)
+    #expect(l.place(of: across) == "a 1,20 m da parede A, 4,20 m de comprimento" && l.place(of: l.beams![1]).hasPrefix("encostada na parede E"))
+    #expect(l.beam(along: l.walls[0].id, distance: 9, width: 0.2, drop: 0.3) == nil && l.beam(along: l.walls[0].id, distance: 1, width: 0.2, drop: 3) == nil)
+    // Cortada de través, o corte vê a largura; enviesada, mais; de longe, nada.
+    let e = try #require(across.extent(from: SIMD2(1, 0), along: SIMD2(0, 1), within: 1e-6))
+    #expect(abs(e.from - 1.2) < 1e-5 && abs(e.to - 1.4) < 1e-5)
+    let skew = try #require(across.extent(from: SIMD2(1, 0), along: simd_normalize(SIMD2(1, 1)), within: 1e-6))
+    #expect(abs(skew.to - skew.from - 0.2 * 2.0.squareRoot()) < 1e-4)
+    #expect(across.extent(from: .zero, along: SIMD2(1, 0), within: 0.1) == nil)
+
+    let project = Project(name: "Casa"), cut = SectionCut(point: SIMD2(1, 0), angle: .pi / 2)
+    func string(_ d: Data) -> String { PDFDocument(data: d)?.string ?? "" }
+    for text in try [string(FloorPlanPDF.render(project: project, room: l)), string(FloorPlanPDF.render(project: project, room: l, sheet: .ceiling)),
+                     string(FloorPlanPDF.renderSection(project: project, room: l, cut: cut)), string(FloorPlanPDF.renderElevations(project: project, room: l))] {
+        #expect(text.contains("Viga 0,20 x 0,35"))
+    }
+    #expect(Quantities.csv([l]).contains("Vigas;2;un"))
+    l.beams![0].status = .pending
+    #expect(throws: FloorPlanError.pendingBeams) { try FloorPlanPDF.render(project: project, room: l) }
+    #expect(throws: FloorPlanError.pendingBeams) { try FloorPlanPDF.renderSection(project: project, room: l, cut: cut) }
+    #expect(throws: FloorPlanError.pendingBeams) { try FloorPlanPDF.renderElevations(project: project, room: l) }
+    #expect(throws: FloorPlanError.pendingBeams) { try DXF.render(project: project, room: l) }
+    #expect(try string(FloorPlanPDF.render(project: project, room: l, preview: true)).contains("Viga 0,20 x 0,35"))
+    #expect(throws: Never.self) { try FloorPlanPDF.render(project: project, room: l, sheet: .electrical) }
+    l.beams![0].status = .rejected
+    #expect(try !string(FloorPlanPDF.render(project: project, room: l)).contains("0,35"))
 }
 
 @Test func roomsJoinThroughDoor() {
@@ -231,12 +267,14 @@ private func area(_ path: CGPath) -> Double {
         try data.write(to: dir.appending(path: name))
     }
     let l = sampleL()
+    var pending = l
+    for i in pending.beams!.indices { pending.beams![i].status = .pending }
     var own = Project(name: "Casa em L")
     own.floors[0].rooms = [l]
     for (name, data) in try [("l-planta.pdf", FloorPlanPDF.render(project: own, room: l)), ("l-forro.pdf", FloorPlanPDF.render(project: own, room: l, sheet: .ceiling)),
                              ("l-corte.pdf", FloorPlanPDF.renderSection(project: own, room: l, cut: SectionCut(point: SIMD2(1, 0), angle: .pi / 2))),
                              ("l-elevacoes.pdf", FloorPlanPDF.renderElevations(project: own, room: l)), ("l-planta.dxf", DXF.render(project: own, room: l)),
-                             ("l-previa.pdf", FloorPlanPDF.render(project: own, room: l, preview: true))] {
+                             ("l-previa.pdf", FloorPlanPDF.render(project: own, room: pending, preview: true))] {
         try data.write(to: dir.appending(path: name))
     }
     // Projeto para abrir no app, com o quarto ainda fora da planta.

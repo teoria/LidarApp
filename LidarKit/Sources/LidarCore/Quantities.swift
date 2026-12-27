@@ -59,6 +59,8 @@ public struct Quantities: Codable, Sendable {
             // Corre no alto da parede, então portas e janelas não descontam.
             if let m = room.mouldingHeight, m > 0, let p = room.perimeter { lines.append("\(name);Moldura do teto;\(metres(p.value));m;\(p.origin.rawValue)") }
             for (item, n) in [("Portas", q.doors), ("Janelas", q.windows), ("Vãos", q.openings)] { lines.append("\(name);\(item);\(n);un;") }
+            let beams = room.drawnBeams.filter { $0.status == .confirmed }.count
+            if beams > 0 { lines.append("\(name);Vigas;\(beams);un;") }
             for kind in ElectricalPoint.Kind.allCases { if let n = q.points[kind] { lines.append("\(name);\(kind.name);\(n);un;") } }
         }
         return "\u{FEFF}" + lines.joined(separator: "\r\n") + "\r\n"  // a marca faz o Excel ler os acentos

@@ -6,7 +6,7 @@ import simd
 /// Ele não tem variável de unidade, então a unidade vai num texto dentro do desenho.
 public enum DXF {
     private static let layers: [(name: String, color: Int, dashed: Bool)] = [
-        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PAREDES-EXTERNA", 9, false), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true),
+        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PAREDES-EXTERNA", 9, false), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true), ("VIGAS", 40, true),
         ("COTAS", 1, false), ("COTAS-DEDUZIDAS", 30, false), ("TEXTOS", 7, false), ("ELETRICA", 6, false),
     ]
 
@@ -21,6 +21,7 @@ public enum DXF {
     private static func render(_ project: Project, _ rooms: [Room], note: String) throws -> Data {
         guard rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
         guard rooms.allSatisfy(\.pointsAreConfirmed) else { throw FloorPlanError.pendingPoints }
+        guard rooms.allSatisfy(\.beamsAreConfirmed) else { throw FloorPlanError.pendingBeams }
         guard let first = rooms.lazy.flatMap(\.walls).first else { throw FloorPlanError.nothingToDraw }
         var low = first.start, high = first.start
         var body = ""
@@ -65,14 +66,21 @@ public enum DXF {
                 }
                 line(wall.start + off, wall.end + off, dimension)
                 for end in [wall.start, wall.end] { line(end + n * -(clear + 0.05), end + n * -(clear + 0.32), dimension) }
-                text(metres(wall.length), (wall.start + wall.end) / 2 + n * -(clear + 0.32), dimension, angle: reading(d))
+                let angle = reading(d), up = SIMD2(-sin(angle * .pi / 180), cos(angle * .pi / 180))
+                text(metres(wall.length), (wall.start + wall.end) / 2 + off + up * 0.03, dimension, angle: angle)
+            }
+            for beam in room.drawnBeams {
+                let p = beam.footprint
+                line(p[0], p[1], "VIGAS")
+                line(p[2], p[3], "VIGAS")
+                text(beam.label, (beam.start + beam.end) / 2 - SIMD2(0, 0.03), "VIGAS", size: 0.07, angle: reading(beam.direction))
             }
             for mark in room.electricalPoints where mark.status != .rejected {
                 guard let p = mark.position(in: room) else { continue }
                 body += pair(0, "CIRCLE") + pair(8, "ELETRICA") + point(p) + pair(40, "0.05")
                 text("\(mark.kind.name) h \(metres(mark.height))", p + SIMD2(0, 0.08), "ELETRICA", size: 0.07)
             }
-            let middle = room.isClosed ? interiorPoint(room.outline.map(\.start)) : room.walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, room.walls.count))
+            let middle = room.labelSpot
             text(room.name, middle, "TEXTOS", size: 0.18)
             if let area = room.area { text("A = \(metres(area)) m2", middle - SIMD2(0, 0.22), "TEXTOS") }
             text("PD = \(metres(room.ceilingHeight)) m", middle - SIMD2(0, 0.38), "TEXTOS")

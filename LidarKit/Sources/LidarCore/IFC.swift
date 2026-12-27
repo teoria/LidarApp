@@ -1,12 +1,13 @@
 import Foundation
 import simd
 
-/// Modelo em IFC4 (STEP), em metros: andares, ambientes, paredes com vãos, portas, janelas e pontos elétricos visíveis.
+/// Modelo em IFC4 (STEP), em metros: andares, ambientes, paredes com vãos, portas, janelas, vigas e pontos elétricos visíveis.
 public enum IFC {
     public static func render(project: Project, date: Date = Date()) throws -> Data {
         guard project.rooms.contains(where: { !$0.walls.isEmpty }) else { throw FloorPlanError.nothingToDraw }
         guard project.rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
         guard project.rooms.allSatisfy(\.pointsAreConfirmed) else { throw FloorPlanError.pendingPoints }
+        guard project.rooms.allSatisfy(\.beamsAreConfirmed) else { throw FloorPlanError.pendingBeams }
         // Um cômodo solto cairia em cima de outro. Com um só no projeto não há como errar.
         guard project.rooms.count == 1 || project.rooms.allSatisfy({ $0.placement != nil }) else { throw FloorPlanError.notPlaced }
 
@@ -98,6 +99,11 @@ public enum IFC {
                         elements.append(part)
                         describe(part, [("Origem da largura", o.width.origin.rawValue), ("Origem da altura", o.height.origin.rawValue)])
                     }
+                }
+                for (i, b) in room.drawnBeams.enumerated() where b.drop.value < h {
+                    let beam = add("IFCBEAM(\(guid(b.id)),$,\(text("\(room.name) viga \(i + 1)")),$,$,\(placement(place, 0, 0, 0)),\(prism(b.footprint, from: h - b.drop.value, height: b.drop.value)),$,.BEAM.)")
+                    elements.append(beam)
+                    describe(beam, [("Largura (m)", metres(b.width)), ("Altura abaixo do teto (m)", metres(b.drop)), ("Alcance", "Volume visível no teto; não avalia a estrutura")])
                 }
                 for p in room.electricalPoints where p.status == .confirmed {
                     guard let at = p.position(in: room) else { continue }

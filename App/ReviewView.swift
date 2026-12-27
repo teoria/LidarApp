@@ -12,6 +12,7 @@ struct ReviewView: View {
     @State private var error: String?
     @State private var continuing = false
     @State private var working = false
+    @State private var addingBeam = false
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -113,6 +114,8 @@ struct ReviewView: View {
                 }
             }
 
+            beams
+
             if room.isClosed {
                 Section { NavigationLink("Elevações das paredes") { ElevationsView(projectID: projectID, room: room) } }
             }
@@ -190,8 +193,50 @@ struct ReviewView: View {
         .fullScreenCover(isPresented: $continuing, onDismiss: { if let saved { room = saved } }) {
             ScanView(projectID: projectID, roomName: room.name, continuing: room)
         }
+        .sheet(isPresented: $addingBeam) { AddBeamView(room: room) { room.beams = (room.beams ?? []) + [$0] } }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+    }
+
+    /// Vigas achadas no teto. Só entram na entrega depois de confirmadas.
+    @ViewBuilder private var beams: some View {
+        let found = room.beams ?? []
+        if room.isClosed || !found.isEmpty {
+            Section {
+                ForEach(Array(found.enumerated()), id: \.element.id) { i, beam in
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Viga \(i + 1)").strikethrough(beam.status == .rejected)
+                            Spacer()
+                            switch beam.status {
+                            case .pending: Text("A confirmar").font(.caption).foregroundStyle(.orange)
+                            case .confirmed: Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityLabel("Confirmada")
+                            case .rejected: Text("Descartada").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(room.place(of: beam)).font(.subheadline).foregroundStyle(.secondary)
+                        if beam.status != .rejected {
+                            measure("Largura", beamMeasure(beam, \.width))
+                            measure("Altura, do teto para baixo", beamMeasure(beam, \.drop))
+                        }
+                        HStack {
+                            if beam.status != .confirmed { Button("Confirmar") { set(beam) { $0.status = .confirmed } }.buttonStyle(.borderedProminent) }
+                            if beam.status != .rejected { Button("Descartar") { set(beam) { $0.status = .rejected } }.buttonStyle(.bordered) }
+                        }
+                    }
+                }
+                if room.isClosed { Button("Acrescentar viga", systemImage: "plus") { addingBeam = true } }
+            } header: { Text("Vigas") } footer: {
+                Text(found.contains { $0.status == .pending } ? "Em laranja na planta: vigas a confirmar. O PDF só sai depois que cada uma for confirmada ou descartada." : "O app mostra o volume que se vê no teto, e não avalia a estrutura.")
+            }
+        }
+    }
+    private func set(_ beam: Beam, _ change: (inout Beam) -> Void) {
+        guard let i = room.beams?.firstIndex(where: { $0.id == beam.id }) else { return }
+        change(&room.beams![i])
+    }
+    private func beamMeasure(_ beam: Beam, _ path: WritableKeyPath<Beam, Measure>) -> Binding<Measure> {
+        Binding(get: { beam[keyPath: path] }, set: { m in if m.value > 0 { set(beam) { $0[keyPath: path] = m } } })
     }
 
     /// Paredes que saíram mais baixas que as outras. Nada muda sem resposta.
@@ -275,6 +320,58 @@ struct ReviewView: View {
             try FloorPlanPDF.render(project: project, room: room).write(to: url, options: .atomic)
             pdf = SharedPDF(url: url)
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Viga que o scan não achou, de um lado a outro do cômodo.
+private struct AddBeamView: View {
+    let room: Room
+    let done: (Beam) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var wall: Wall.ID?
+    @State private var distance: Double?
+    @State private var width: Double?
+    @State private var drop: Double?
+    @State private var refused = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Paralela à parede", selection: $wall) {
+                        Text("Escolha").tag(Wall.ID?.none)
+                        ForEach(room.outline) { w in Text(wallTag(room.walls.firstIndex { $0.id == w.id } ?? 0)).tag(Optional(w.id)) }
+                    }
+                    field("Distância até a viga", $distance)
+                    field("Largura", $width)
+                    field("Altura, do teto para baixo", $drop)
+                } footer: { Text("Em metros. A distância vai da parede até a face mais próxima da viga; use 0 para viga encostada. As letras são as da prévia da planta.") }
+                if refused { Label("Escolha a parede e preencha as três medidas. A viga tem de cair dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            .navigationTitle("Acrescentar viga")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Acrescentar") {
+                        endEditing()
+                        Task {
+                            try? await Task.sleep(for: .seconds(0.1))
+                            guard let wall, let distance, let width, let drop, let beam = room.beam(along: wall, distance: distance, width: width, drop: drop) else { refused = true; return }
+                            done(beam)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func field(_ title: String, _ value: Binding<Double?>) -> some View {
+        LabeledContent(title) {
+            TextField("0,00", value: value, format: .number.precision(.fractionLength(2)).locale(Locale(identifier: "pt_BR")))
+                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("\(title), em metros")
+        }
     }
 }
 

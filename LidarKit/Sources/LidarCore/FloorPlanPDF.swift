@@ -4,11 +4,12 @@ import Foundation
 import simd
 
 public enum FloorPlanError: LocalizedError {
-    case notReviewed, nothingToDraw, pendingPoints, notPlaced
+    case notReviewed, nothingToDraw, pendingPoints, pendingBeams, notPlaced
     public var errorDescription: String? {
         switch self {
         case .notReviewed: "Revise o cômodo antes de emitir a planta."
         case .pendingPoints: "Há pontos elétricos a confirmar. Confirme ou descarte cada um na revisão."
+        case .pendingBeams: "Há vigas a confirmar. Confirme ou descarte cada uma na revisão."
         case .notPlaced: "Posicione os cômodos na planta do andar antes de emitir."
         case .nothingToDraw: "Não há paredes para desenhar."
         }
@@ -47,6 +48,8 @@ public struct FloorPlanPDF {
         if !preview {
             guard rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
             guard kind == .dimensions || rooms.allSatisfy(\.pointsAreConfirmed) else { throw FloorPlanError.pendingPoints }
+            // A planta de pontos não mostra vigas.
+            guard kind == .electrical || rooms.allSatisfy(\.beamsAreConfirmed) else { throw FloorPlanError.pendingBeams }
         }
         let walls = rooms.flatMap(\.walls)
         guard let longest = walls.max(by: { $0.length.value < $1.length.value }), longest.length.value > 0 else {
@@ -88,6 +91,7 @@ public struct FloorPlanPDF {
             next += own.count
             tags += own
             for (wall, body) in zip(room.walls, bodies) { draw(wall, body, room, at, c, kind) }
+            if kind != .electrical { for beam in room.drawnBeams { draw(beam, room, k, at, c) } }
             switch kind {
             case .dimensions:
                 for (wall, body) in zip(room.walls, bodies) { if floor == nil { dimension(wall, body.pieces.map(\.depth).max()! * k, at, c) } else { along(wall, room, metres(wall.length), 6.5, color(wall.lengthOrigin), at, c) } }
@@ -96,8 +100,8 @@ public struct FloorPlanPDF {
                 for point in room.electricalPoints where point.status != .rejected { draw(point, room, at, c) }
             case .ceiling:
                 for point in room.electricalPoints where point.status != .rejected && point.wallID == nil {
-                    draw(point, room, at, c)
                     offsets(point, room, at, c)
+                    draw(point, room, at, c)
                 }
             }
             if kind == .electrical, floor == nil { continue }
@@ -108,7 +112,7 @@ public struct FloorPlanPDF {
                 }
                 continue
             }
-            let p = at(room.isClosed ? interiorPoint(room.outline.map(\.start)) : room.walls.reduce(.zero) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, room.walls.count)))
+            let p = at(room.labelSpot)
             if room.isClosed || floor != nil { text(room.name, p.offset(0, 5), floor == nil ? 11 : 9, bold: true, align: 0.5, width: 60 * mm, c) }
             if kind != .electrical, let area = room.area {
                 text("A = \(metres(area)) m²", p.offset(0, -7), 9, color: color(area.origin), align: 0.5, c)
@@ -197,6 +201,29 @@ public struct FloorPlanPDF {
         line(from, length, thick, dash: solid)
     }
 
+    /// Duas linhas tracejadas, porque a viga está acima do plano da planta.
+    private static func draw(_ beam: Beam, _ room: Room, _ k: Double, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        let p = beam.footprint.map(at), pending = beam.status == .pending
+        c.setStrokeColor(pending ? deducedColor : black)
+        c.setLineWidth(0.7)
+        c.setLineDash(phase: 0, lengths: [6, 3])
+        c.strokeLineSegments(between: [p[0], p[1], p[2], p[3]])
+        c.setLineDash(phase: 0, lengths: [])
+        // No meio, ou fora dele quando outra viga cruza ali.
+        let others = room.drawnBeams.filter { $0.id != beam.id }
+        let spot = [0.5, 0.25, 0.75].map { beam.start + (beam.end - beam.start) * $0 }.first { s in others.allSatisfy { distance(s, $0.start, $0.end) > 0.6 } } ?? (beam.start + beam.end) / 2
+        let q = at(spot), wide = beam.width.value * k, angle = reading(at(beam.start), at(beam.end)), clear = at(room.labelSpot)
+        // Dentro das linhas quando cabe. Junto a uma parede ficam a cota e a letra do vão, e o texto passa para o lado do cômodo.
+        let wall = room.walls.map { distance(spot, $0.start, $0.end) }.min() ?? .infinity, tight = wall < beam.width.value / 2 + 0.2
+        let shift = max(wide / 2 + 3, tight ? 20 - wall * k : 0)
+        let above = (clear.x - q.x) * -sin(angle) + (clear.y - q.y) * cos(angle) > 0
+        c.saveGState()
+        c.translateBy(x: q.x, y: q.y)
+        c.rotate(by: angle)
+        text(beam.label, CGPoint(x: 0, y: wide >= 10 && !tight ? -2.3 : above ? shift : -shift - 5), 6.5, color: pending ? deducedColor : color(beam.origin), align: 0.5, c)
+        c.restoreGState()
+    }
+
     /// Cota do lado de fora. O contorno é anti-horário, então fora é a direita da parede.
     private static func dimension(_ wall: Wall, _ depth: CGFloat, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
         let a = at(wall.start), b = at(wall.end), n = normal(a, b), off = depth + 7 * mm
@@ -230,7 +257,7 @@ public struct FloorPlanPDF {
         c.saveGState()
         c.translateBy(x: (a.x + b.x) / 2 + n.x * 7, y: (a.y + b.y) / 2 + n.y * 7)
         c.rotate(by: reading(a, b))
-        text(s, CGPoint(x: 0, y: -2.3), size, color: ink, align: 0.5, c)
+        plate(s, CGPoint(x: 0, y: -2.3), size, ink, c)  // pode cair sobre a linha de uma viga
         c.restoreGState()
     }
 
@@ -242,6 +269,12 @@ public struct FloorPlanPDF {
 
     /// Distância de um ponto do teto à parede mais próxima e à mais próxima em ângulo com ela.
     private static func offsets(_ point: ElectricalPoint, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        for f in feet(point, room) {
+            tie(at(point.ceilingPosition), at(f.foot), metres(Measure(f.distance, point.height.origin == .manual ? .manual : .deduced)), deducedColor, c)
+        }
+    }
+
+    private static func feet(_ point: ElectricalPoint, _ room: Room) -> [(foot: SIMD2<Double>, distance: Double)] {
         let p = point.ceilingPosition
         // Só paredes de frente para o ponto: a perpendicular cai dentro delas.
         let feet = room.walls.compactMap { w -> (foot: SIMD2<Double>, distance: Double, direction: SIMD2<Double>)? in
@@ -250,10 +283,8 @@ public struct FloorPlanPDF {
             let foot = w.start + w.direction * s
             return (foot, simd_distance(foot, p), w.direction)
         }.sorted { $0.distance < $1.distance }
-        guard let first = feet.first else { return }
-        for f in [first, feet.first { abs(simd_dot($0.direction, first.direction)) < 0.5 }].compactMap({ $0 }) where f.distance > 0.05 {
-            tie(at(p), at(f.foot), metres(Measure(f.distance, point.height.origin == .manual ? .manual : .deduced)), deducedColor, c)
-        }
+        guard let first = feet.first else { return [] }
+        return [first, feet.first { abs(simd_dot($0.direction, first.direction)) < 0.5 }].compactMap { $0 }.filter { $0.distance > 0.05 }.map { ($0.foot, $0.distance) }
     }
 
     // MARK: Pontos elétricos
@@ -261,7 +292,8 @@ public struct FloorPlanPDF {
     private static func draw(_ point: ElectricalPoint, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
         guard let position = point.position(in: room) else { return }
         let p = at(position), wall = room.walls.first { $0.id == point.wallID }
-        let n = wall.map { normal(at($0.start), at($0.end)) } ?? CGPoint(x: 0, y: 1)
+        // No teto o texto fica do lado oposto ao da cota.
+        let n = wall.map { normal(at($0.start), at($0.end)) } ?? CGPoint(x: 0, y: feet(point, room).contains { at($0.foot).y > p.y + 5 } ? -1 : 1)
         let ink = point.status == .confirmed ? black : deducedColor
         symbol(point.kind, height: point.height.value, wall == nil ? p : p.offset(n.x, n.y), n, ink, c)
         var note = "h \(metres(point.height))"
@@ -269,7 +301,8 @@ public struct FloorPlanPDF {
         if !point.voltage.isEmpty { note += " \(point.voltage)" }
         // O texto fica além do símbolo, para dentro do cômodo.
         let reach: CGFloat = wall == nil ? 15 : 24
-        text(note, p.offset(n.x * reach, n.y * reach - 2.5), 6.5, color: ink, align: 0.5 - n.x * 0.5, c)
+        let spot = p.offset(n.x * reach, n.y * reach - 2.5)
+        if wall == nil { plate(note, spot, 6.5, ink, c) } else { text(note, spot, 6.5, color: ink, align: 0.5 - n.x * 0.5, c) }
     }
 
     /// Símbolos usuais do mercado brasileiro, sempre com legenda. `n` aponta da parede para o cômodo.
@@ -370,7 +403,7 @@ public struct FloorPlanPDF {
 
     private static func label(_ tag: String, _ o: Opening, _ w: Wall, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
         let p = at(w.start + w.direction * o.center), n = normal(at(w.start), at(w.end))
-        text(tag, p.offset(n.x * 10, n.y * 10 - 3), 8, bold: true, align: 0.5, c)
+        plate(tag, p.offset(n.x * 10, n.y * 10 - 3), 8, bold: true, black, c)
     }
 
     private static func titleBlock(_ r: CGRect, _ project: Project, _ rooms: [Room], _ floor: Floor?, _ kind: Sheet, _ tags: [(String, Opening)], _ thickness: String,
@@ -443,7 +476,7 @@ public struct FloorPlanPDF {
         let notes = """
         Erro esperado de 1 a 2 cm\(floor == nil ? "" : " dentro de cada cômodo; entre cômodos pode ser maior"). Confira com trena as medidas críticas, como marcenaria e esquadrias.
 
-        \(kind == .ceiling ? "O teto é representado plano. O que há acima do forro não foi medido." : "As cotas são da face interna das paredes. \(thickness) O sentido de abertura das portas não é informado.")
+        \(rooms.contains { !$0.drawnBeams.isEmpty } ? "Tracejado: viga, largura x altura abaixo do teto. " : "")\(kind == .ceiling ? "O teto é representado plano fora das vigas indicadas. O que há acima do forro não foi medido." : "As cotas são da face interna das paredes. \(thickness) O sentido de abertura das portas não é informado.")
 
         Este desenho não representa fiação, tubulação nem estrutura embutida. A responsabilidade técnica é do profissional que assina.
         """
@@ -511,21 +544,21 @@ extension CGPoint {
     func offset(_ dx: CGFloat, _ dy: CGFloat) -> CGPoint { CGPoint(x: x + dx, y: y + dy) }
 }
 
-/// Ponto interno mais afastado das paredes numa grade. O centroide cai fora num cômodo em L.
-func interiorPoint(_ polygon: [SIMD2<Double>]) -> SIMD2<Double> {
+func distance(_ p: SIMD2<Double>, _ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double {
+    let t = min(max(simd_dot(p - a, b - a) / max(simd_length_squared(b - a), 1e-12), 0), 1)
+    return simd_distance(p, a + (b - a) * t)
+}
+
+/// Ponto interno mais afastado das paredes, e das linhas a evitar, numa grade. O centroide cai fora num cômodo em L.
+func interiorPoint(_ polygon: [SIMD2<Double>], avoiding lines: [(SIMD2<Double>, SIMD2<Double>)] = []) -> SIMD2<Double> {
     guard let first = polygon.first else { return .zero }
     let low = polygon.reduce(first, simd_min), high = polygon.reduce(first, simd_max)
     var best = first, bestDistance = -1.0
     for i in 1..<40 {
         for j in 1..<40 {
             let p = low + (high - low) * SIMD2(Double(i), Double(j)) / 40
-            var distance = Double.infinity
-            for e in polygon.indices {
-                let a = polygon[e], b = polygon[(e + 1) % polygon.count]
-                let t = min(max(simd_dot(p - a, b - a) / max(simd_length_squared(b - a), 1e-12), 0), 1)
-                distance = min(distance, simd_distance(p, a + (b - a) * t))
-            }
-            if distance > bestDistance, contains(polygon, p) { (best, bestDistance) = (p, distance) }
+            let free = (lines + polygon.indices.map { (polygon[$0], polygon[($0 + 1) % polygon.count]) }).reduce(Double.infinity) { min($0, distance(p, $1.0, $1.1)) }
+            if free > bestDistance, contains(polygon, p) { (best, bestDistance) = (p, free) }
         }
     }
     return best

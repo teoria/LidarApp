@@ -30,11 +30,17 @@ solid = ifcopenshell.util.shape.get_volume(ifcopenshell.geom.create_shape(settin
 base = 2.15 * 0.075 + 0.15 * 0.075 / 2 + 1.85 * 0.15 + 0.15 * 0.15 / 2
 assert abs(solid - (base * 2.7 - 0.8 * 2.1 * 0.075)) < 1e-3, solid
 
+beam = model.by_type("IfcBeam")
+assert len(beam) == 3, beam
+vertices = ifcopenshell.util.shape.get_shape_vertices(ifcopenshell.geom.create_shape(settings, beam[0]), ifcopenshell.geom.create_shape(settings, beam[0]).geometry)
+assert abs(vertices[:, 2].min() - 2.4) < 1e-3 and abs(vertices[:, 2].max() - 2.7) < 1e-3, vertices
+
 for name in ["terreo.dxf", "l-planta.dxf"]:
     drawing = ezdxf.readfile(folder / name)
     errors = drawing.audit().errors
     assert not errors, [e.message for e in errors]
-    assert drawing.modelspace().query('LINE[layer=="PAREDES-EXTERNA"]'), "faltam as faces externas"
+    for layer in ["PAREDES-EXTERNA", "VIGAS"]:
+        assert drawing.modelspace().query(f'LINE[layer=="{layer}"]'), f"falta a camada {layer}"
 drawing = ezdxf.readfile(folder / "terreo.dxf")
 assert any("Quarto" in t.dxf.text for t in drawing.modelspace().query("TEXT"))
 print("IFC e DXF conferidos")

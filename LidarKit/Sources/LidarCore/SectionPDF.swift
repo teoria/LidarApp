@@ -59,6 +59,7 @@ extension FloorPlanPDF {
                                 _ date: Date, _ preview: Bool) throws -> Data {
         let all = storeys.flatMap(\.rooms)
         guard preview || all.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
+        guard preview || all.allSatisfy(\.beamsAreConfirmed) else { throw FloorPlanError.pendingBeams }
         let bodies = storeys.map { wallBodies($0.rooms) }
         /// Espessura que o corte atravessa: cresce quando ele passa enviesado pela parede.
         func thickness(_ body: WallBody, _ s: Double) -> (own: Double, through: Double) {
@@ -127,6 +128,19 @@ extension FloorPlanPDF {
                 c.strokeLineSegments(between: [at(s, z + o.sill.value), at(s, z + head)])
                 c.setLineWidth(2)
             }
+            var labels: [(Beam, CGPoint)] = []
+            for beam in room.drawnBeams {
+                guard let e = beam.extent(from: cut.point, along: cut.along, within: 1e-6), min(e.to, span.to) > max(e.from, span.from) else { continue }
+                let r = rect(max(e.from, span.from), min(e.to, span.to), z + h - min(h, beam.drop.value), z + h), pending = beam.status == .pending
+                c.setFillColor(CGColor(gray: 0.75, alpha: 1))
+                if !pending { c.fill(r) }
+                c.setStrokeColor(pending ? deducedColor : black)
+                c.setLineWidth(1)
+                c.stroke(r)
+                // Junto à parede o texto entra no cômodo, em vez de cair sobre ela.
+                let half = textWidth(beam.label, 6.5) / 2 + 3, x = min(max(r.midX, at(span.from, z).x + half), max(at(span.to, z).x - half, at(span.from, z).x + half))
+                labels.append((beam, CGPoint(x: x, y: r.minY - 9)))
+            }
             if let m = room.mouldingHeight, m > 0, m < h {
                 c.setStrokeColor(gray)
                 c.setLineWidth(0.5)
@@ -137,6 +151,7 @@ extension FloorPlanPDF {
             let x = span.from + min(0.35, (span.to - span.from) * 0.2)
             tie(at(x, z), at(x, z + h), metres(room.ceilingHeight), color(room.ceilingHeight.origin), c)
             tie(at(span.from, z).offset(0, 6 * mm), at(span.to, z).offset(0, 6 * mm), metres(Measure(span.to - span.from, .deduced)), deducedColor, c)
+            for (beam, p) in labels { plate(beam.label, p, 6.5, beam.status == .pending ? deducedColor : color(beam.origin), c) }
         }
         // Nível de cada andar cortado.
         for storey in storeys where storey.rooms.contains(where: { !$0.spans(cut).isEmpty }) {
@@ -164,7 +179,7 @@ extension FloorPlanPDF {
         paragraph("""
         * deduzido, conferir em campo.
 
-        As cotas são das faces internas. Em cinza, as paredes cortadas. \(thicknessNote(bodies.flatMap { $0 })) Laje, viga, forro acima do gesso e fundação não foram medidos e não aparecem.
+        As cotas são das faces internas. Em cinza, as paredes cortadas. \(thicknessNote(bodies.flatMap { $0 })) Viga só aparece depois de confirmada na revisão. Laje, forro acima do gesso e fundação não foram medidos.
 
         Não use este desenho para decidir onde furar, cortar ou demolir. A responsabilidade técnica é do profissional que assina.
         """, CGRect(x: x, y: block.minY + 3 * mm, width: width, height: 45 * mm), c)
