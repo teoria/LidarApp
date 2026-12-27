@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import simd
 
@@ -5,16 +6,16 @@ import simd
 /// Ele não tem variável de unidade, então a unidade vai num texto dentro do desenho.
 public enum DXF {
     private static let layers: [(name: String, color: Int, dashed: Bool)] = [
-        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true),
+        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PAREDES-EXTERNA", 9, false), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true),
         ("COTAS", 1, false), ("COTAS-DEDUZIDAS", 30, false), ("TEXTOS", 7, false), ("ELETRICA", 6, false),
     ]
 
-    public static func render(project: Project, room: Room) throws -> Data { try render(project, [room], note: "Face interna das paredes; espessura não medida.") }
+    public static func render(project: Project, room: Room) throws -> Data { try render(project, [project.measuringWalls(of: room)], note: "") }
 
     /// Planta única do andar.
     public static func render(project: Project, floor: Floor) throws -> Data {
         guard !floor.placedRooms.isEmpty else { throw FloorPlanError.notPlaced }
-        return try render(project, floor.placedRooms, note: "\(floor.name). Face interna das paredes; o vazio entre cômodos é a parede.")
+        return try render(project, floor.placedRooms, note: "\(floor.name). ")
     }
 
     private static func render(_ project: Project, _ rooms: [Room], note: String) throws -> Data {
@@ -40,32 +41,31 @@ public enum DXF {
                 + pair(50, number(angle)) + pair(72, "1") + point(p, 1)  // 72 = 1: centrado no segundo ponto
         }
 
-        for room in rooms {
-            for wall in room.walls where wall.length.value > 1e-6 {
-                let d = wall.direction, n = SIMD2(-d.y, d.x), length = wall.length.value
+        let bodies = wallBodies(rooms)
+        for (a, b) in outerEdges(wallMass(rooms, bodies), rooms.flatMap(\.walls)) { line(a, b, "PAREDES-EXTERNA") }
+        for (room, bodies) in zip(rooms, bodies) {
+            for (wall, body) in zip(room.walls, bodies) where wall.length.value > 1e-6 {
+                let d = wall.direction, n = SIMD2(-d.y, d.x)
                 let layer = wall.lengthOrigin == .deduced ? "PAREDES-DEDUZIDAS" : "PAREDES"
                 var from = 0.0
-                let holes = room.openings.filter { $0.wallID == wall.id }.map { o in
-                    (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
-                }.sorted { $0.1 < $1.1 }
-                for (o, a, b) in holes {
+                for (o, a, b) in room.holes(in: wall) {
                     line(wall.start + d * min(from, a), wall.start + d * a, layer)
                     let own = switch o.kind { case .door: "PORTAS"; case .window: "JANELAS"; case .opening: "VAOS" }
-                    line(wall.start + d * a, wall.start + d * b, own)
+                    for out in [0, body.through(a, b)] { line(wall.start + d * a + body.outward * out, wall.start + d * b + body.outward * out, own) }
                     let sill = o.kind == .window ? " / \(metres(o.sill))" : ""
                     text("\(metres(o.width)) x \(metres(o.height))\(sill)", wall.start + d * (a + b) / 2 + n * 0.12, own, size: 0.07, angle: reading(d))
                     from = max(from, b)
                 }
                 line(wall.start + d * from, wall.end, layer)
                 // Cota fora do cômodo, ou só o número por dentro quando há vizinhos.
-                let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", off = n * -0.35
+                let dimension = wall.lengthOrigin == .deduced ? "COTAS-DEDUZIDAS" : "COTAS", clear = body.pieces.map(\.depth).max()!, off = n * -(clear + 0.25)
                 if rooms.count > 1 {
                     text(metres(wall.length), (wall.start + wall.end) / 2 + n * 0.25, dimension, size: 0.08, angle: reading(d))
                     continue
                 }
                 line(wall.start + off, wall.end + off, dimension)
-                for end in [wall.start, wall.end] { line(end + n * -0.10, end + n * -0.42, dimension) }
-                text(metres(wall.length), (wall.start + wall.end) / 2 + n * -0.42, dimension, angle: reading(d))
+                for end in [wall.start, wall.end] { line(end + n * -(clear + 0.05), end + n * -(clear + 0.32), dimension) }
+                text(metres(wall.length), (wall.start + wall.end) / 2 + n * -(clear + 0.32), dimension, angle: reading(d))
             }
             for mark in room.electricalPoints where mark.status != .rejected {
                 guard let p = mark.position(in: room) else { continue }
@@ -78,7 +78,7 @@ public enum DXF {
             text("PD = \(metres(room.ceilingHeight)) m", middle - SIMD2(0, 0.38), "TEXTOS")
         }
         let notes = ["\(project.name). Unidade: metro. * = deduzido, conferir em campo.",
-                     "Erro esperado de 1 a 2 cm em cada cômodo. \(note)",
+                     "Erro esperado de 1 a 2 cm em cada cômodo. \(note)Cotas da face interna. \(thicknessNote(bodies))",
                      "Não representa fiação, tubulação nem estrutura embutida."]
         for (i, note) in notes.enumerated() { text(note, SIMD2((low.x + high.x) / 2, low.y - 0.4 - Double(i) * 0.18), "TEXTOS") }
 
@@ -97,6 +97,30 @@ public enum DXF {
         out += pair(0, "ENDTAB") + pair(0, "ENDSEC") + pair(0, "SECTION") + pair(2, "ENTITIES") + body + pair(0, "ENDSEC") + pair(0, "EOF")
         guard let data = out.data(using: .windowsCP1252, allowLossyConversion: true) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         return data
+    }
+
+    /// Lados do corpo das paredes que não são face interna: a face externa e as laterais dos vãos.
+    private static func outerEdges(_ mass: CGPath, _ walls: [Wall]) -> [(SIMD2<Double>, SIMD2<Double>)] {
+        var out: [(SIMD2<Double>, SIMD2<Double>)] = [], first = SIMD2<Double>.zero, last = first
+        func edge(_ p: SIMD2<Double>) {
+            let middle = (last + p) / 2
+            let inner = walls.contains { w in
+                let v = middle - w.start, s = simd_dot(v, w.direction)
+                return w.length.value > 0.01 && s > 0 && s < w.length.value && simd_distance(v, w.direction * s) < 0.002
+            }
+            if !inner, simd_distance(last, p) > 0.001 { out.append((last, p)) }
+            last = p
+        }
+        mass.applyWithBlock { e in
+            func point() -> SIMD2<Double> { SIMD2(e.pointee.points[0].x, e.pointee.points[0].y) / 1000 }
+            switch e.pointee.type {
+            case .moveToPoint: first = point(); last = first
+            case .addLineToPoint: edge(point())
+            case .closeSubpath: edge(first)
+            default: break  // paredes só têm lados retos
+            }
+        }
+        return out
     }
 
     /// Ângulo em graus, sempre legível da esquerda para a direita ou de baixo para cima.

@@ -23,13 +23,18 @@ assert [round(s.Elevation, 2) for s in model.by_type("IfcBuildingStorey")] == [0
 settings = ifcopenshell.geom.settings()
 volume = {s.Name: ifcopenshell.util.shape.get_volume(ifcopenshell.geom.create_shape(settings, s).geometry) for s in model.by_type("IfcSpace")}
 assert abs(volume["Sala"] - 4 * 3 * 2.7) < 1e-3 and abs(volume["Quarto"] - 3 * 3 * 2.7) < 1e-3, volume
-# A parede com a porta tem de sair furada: 4 x 2,7 menos 0,8 x 2,1, com 7,5 cm de espessura.
+# A parede com a porta tem de sair furada. O quarto fica atrás de 2,15 m dela, com 15 cm de vazio: ali a sala leva metade.
+# No resto são 15 cm, e as duas pontas crescem em esquadria até a parede do lado.
 wall = next(w for w in model.by_type("IfcWall") if w.Name == "Sala A")
 solid = ifcopenshell.util.shape.get_volume(ifcopenshell.geom.create_shape(settings, wall).geometry)
-assert abs(solid - (4 * 2.7 - 0.8 * 2.1) * 0.075) < 1e-3, solid
+base = 2.15 * 0.075 + 0.15 * 0.075 / 2 + 1.85 * 0.15 + 0.15 * 0.15 / 2
+assert abs(solid - (base * 2.7 - 0.8 * 2.1 * 0.075)) < 1e-3, solid
 
+for name in ["terreo.dxf", "l-planta.dxf"]:
+    drawing = ezdxf.readfile(folder / name)
+    errors = drawing.audit().errors
+    assert not errors, [e.message for e in errors]
+    assert drawing.modelspace().query('LINE[layer=="PAREDES-EXTERNA"]'), "faltam as faces externas"
 drawing = ezdxf.readfile(folder / "terreo.dxf")
-errors = drawing.audit().errors
-assert not errors, [e.message for e in errors]
 assert any("Quarto" in t.dxf.text for t in drawing.modelspace().query("TEXT"))
 print("IFC e DXF conferidos")

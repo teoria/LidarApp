@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import PDFKit
 import simd
@@ -37,6 +38,78 @@ func sampleBuilding() -> Project {
     style.author = "Ana Souza"; style.registry = "CAU A0000-0"; style.client = "João"; style.number = "01/03"
     project.sheet = style
     return project
+}
+
+/// Cômodo em L dos testes de medição, com porta e janela, já revisado.
+func sampleL() -> Room {
+    let p = SyntheticRoom().corners
+    let walls = p.indices.map { Wall(id: UUID(), start: p[$0], end: p[($0 + 1) % p.count], lengthOrigin: $0 == 3 ? .deduced : .measured, inOutline: true) }
+    var r = Room(name: "Sala em L", walls: walls, openings: [
+        Opening(id: UUID(), wallID: walls[0].id, kind: .door, center: 1, width: Measure(0.8, .deduced), height: Measure(2.1, .deduced), sill: Measure(0, .deduced)),
+        Opening(id: UUID(), wallID: walls[5].id, kind: .window, center: 1.7, width: Measure(1.2, .deduced), height: Measure(1, .deduced), sill: Measure(1.1, .deduced)),
+    ], ceilingHeight: Measure(2.7, .measured), isClosed: true)
+    r.reviewedAt = Date(timeIntervalSince1970: 0)
+    return r
+}
+
+/// Em metros quadrados. Contornos internos têm o sentido contrário e descontam.
+private func area(_ path: CGPath) -> Double {
+    var sum = 0.0, points: [SIMD2<Double>] = []
+    path.applyWithBlock { e in
+        switch e.pointee.type {
+        case .moveToPoint: points = [SIMD2(e.pointee.points[0].x, e.pointee.points[0].y) / 1000]
+        case .addLineToPoint: points.append(SIMD2(e.pointee.points[0].x, e.pointee.points[0].y) / 1000)
+        default: if !points.isEmpty { sum += signedArea(points) }; points = []
+        }
+    }
+    return abs(sum)
+}
+
+@Test func wallsGrowOutwardWithoutOverlap() {
+    // Sozinha: 15 cm deduzidos em volta, cantos em esquadria.
+    var l = sampleL(), bodies = wallBodies([l])
+    #expect(bodies[0].allSatisfy { $0.thickness == Measure(0.15, .deduced) })
+    let holes = (0.8 + 1.2) * 0.15
+    #expect(abs(area(wallMass([l], bodies)) - (15.2 * 0.15 + 4 * 0.15 * 0.15 - holes)) < 1e-4)
+    for i in l.walls.indices { l.walls[i].thickness = Measure(0.2, .manual) }
+    #expect(wallBodies([l])[0][0].thickness == Measure(0.2, .manual))
+
+    // Duas faces frente a frente: o vazio é medido, e cada cômodo desenha metade.
+    let floor = sampleBuilding().floors[0], rooms = floor.placedRooms
+    bodies = wallBodies(rooms)
+    #expect(bodies[0][0].thickness.origin == .measured && abs(bodies[0][0].thickness.value - 0.15) < 1e-9)
+    #expect(abs(bodies[0][0].piece(at: 1).depth - 0.075) < 1e-9 && abs(bodies[0][0].piece(at: 3.9).depth - 0.15) < 1e-9)
+    #expect(bodies[0][1].thickness.origin == .deduced)
+    let parts = bodies.joined().reduce(0) { $0 + abs(signedArea($1.footprint)) }
+    let whole = area(wallMass(rooms.map { var r = $0; r.openings = []; return r }, bodies))
+    #expect(parts > 3 && abs(parts - whole) < 1e-4, "\(parts) \(whole)")  // sem sobreposição nem buraco
+
+    // Pilar de 20 cm: as duas laterais dividem o vazio, e a ponta não vira do avesso.
+    let p = [SIMD2(0.0, 0), SIMD2(1, 0), SIMD2(1, 0.5), SIMD2(1.2, 0.5), SIMD2(1.2, 0), SIMD2(3, 0), SIMD2(3, 2), SIMD2(0, 2)]
+    let pillar = Room(name: "Pilar", walls: p.indices.map { Wall(id: UUID(), start: p[$0], end: p[($0 + 1) % 8], lengthOrigin: .measured, inOutline: true) }, openings: [], ceilingHeight: Measure(2.7, .measured), isClosed: true)
+    let own = wallBodies([pillar])[0]
+    #expect(abs(own[1].thickness.value - 0.2) < 1e-9 && own[2].footprint.count == 3)
+    #expect(own.flatMap(\.footprint).allSatisfy { !contains(p, $0 + SIMD2(1e-6, 1e-6)) || $0.y < 1e-3 || $0.y > 0.499 })
+}
+
+@Test func thicknessReachesSingleRoomSheets() throws {
+    var project = sampleBuilding()
+    let sala = project.floors[0].rooms[0]
+    // A folha só da sala também usa o vazio até o quarto.
+    #expect(project.measuringWalls(of: sala).walls.map { $0.thickness?.origin } == [.measured, nil, nil, nil])
+    // Encaixe com o valor padrão não vira medida.
+    project.floors[0].rooms[1].placement = nil
+    let quarto = project.floors[0].rooms[1]
+    let joined = project.join(quarto.id, quarto.openings[0].id, to: sala.id, sala.openings[0].id, thickness: Measure(0.15, .deduced))
+    #expect(joined)
+    #expect(project.floors[0].rooms[1].placement != nil && project.measuringWalls(of: sala).walls[0].thickness == nil)
+    let bodies = wallBodies(project.floors[0].placedRooms)
+    #expect(bodies[0][0].thickness.origin == .deduced && abs(bodies[0][0].piece(at: 1).depth - 0.075) < 1e-9)
+
+    let dxf = try #require(String(data: DXF.render(project: project, floor: project.floors[0]), encoding: .windowsCP1252))
+    #expect(dxf.contains("8\r\nPAREDES-EXTERNA") && dxf.contains("15 cm assumida"))
+    let plan = PDFDocument(data: try FloorPlanPDF.render(project: project, room: sala))?.string ?? ""
+    #expect(plan.contains("assumida") && !plan.contains("A espessura não foi medida"))
 }
 
 @Test func roomsJoinThroughDoor() {
@@ -155,6 +228,15 @@ func sampleBuilding() -> Project {
                              ("planta.pdf", FloorPlanPDF.render(project: project, floor: floor)), ("forro.pdf", FloorPlanPDF.render(project: project, floor: floor, sheet: .ceiling)),
                              ("eletrica.pdf", FloorPlanPDF.render(project: project, floor: floor, sheet: .electrical)),
                              ("corte.pdf", FloorPlanPDF.renderSection(project: project, cut: cut)), ("relatorio.pdf", ReportPDF.render(project: project))] {
+        try data.write(to: dir.appending(path: name))
+    }
+    let l = sampleL()
+    var own = Project(name: "Casa em L")
+    own.floors[0].rooms = [l]
+    for (name, data) in try [("l-planta.pdf", FloorPlanPDF.render(project: own, room: l)), ("l-forro.pdf", FloorPlanPDF.render(project: own, room: l, sheet: .ceiling)),
+                             ("l-corte.pdf", FloorPlanPDF.renderSection(project: own, room: l, cut: SectionCut(point: SIMD2(1, 0), angle: .pi / 2))),
+                             ("l-elevacoes.pdf", FloorPlanPDF.renderElevations(project: own, room: l)), ("l-planta.dxf", DXF.render(project: own, room: l)),
+                             ("l-previa.pdf", FloorPlanPDF.render(project: own, room: l, preview: true))] {
         try data.write(to: dir.appending(path: name))
     }
     // Projeto para abrir no app, com o quarto ainda fora da planta.

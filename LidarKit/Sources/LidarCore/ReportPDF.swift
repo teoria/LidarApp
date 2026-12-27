@@ -97,9 +97,11 @@ public enum ReportPDF {
             if !room.warnings.isEmpty { heading("Pendências", 10); for w in room.warnings { line("• " + w, color: orange) } }
             if let notes = room.notes, !notes.isEmpty { heading("Observações", 10); for p in notes.split(whereSeparator: \.isNewline) { line(String(p)) } }
             heading("Paredes", 10)
-            table(["Parede", "Comprimento (m)", "Trena (m)", "Vista"], room.walls.enumerated().map { i, w in
-                [wallTag(i), metres(w.length), w.tapeLength.map { metres($0) } ?? "", w.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? ""]
-            }, [0.2, 0.3, 0.25, 0.25])
+            let bodies = wallBodies([project.measuringWalls(of: room)])[0]
+            table(["Parede", "Comprimento (m)", "Trena (m)", "Espessura (m)", "Vista"], room.walls.enumerated().map { i, w in
+                [wallTag(i), metres(w.length), w.tapeLength.map { metres($0) } ?? "", metres(bodies[i].thickness), w.coverage.map { "\(Int(($0 * 100).rounded()))%" } ?? ""]
+            }, [0.16, 0.24, 0.2, 0.22, 0.18])
+            line(thicknessNote([bodies]), 8, color: gray)
             if !room.openings.isEmpty {
                 heading("Portas, janelas e vãos", 10)
                 table(["Vão", "Parede", "Largura (m)", "Altura (m)", "Peitoril (m)"], FloorPlanPDF.tagged(room.openings).map { tag, o in

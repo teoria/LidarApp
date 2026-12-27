@@ -46,7 +46,7 @@ struct DocumentsView: View {
                     Section {
                         button("Relatório de vistoria", "doc.text.image", "Relatorio - \(project.name).pdf") { try report(project) }
                         button("Modelo IFC para BIM", "cube", "\(project.name).ifc") { try IFC.render(project: project) }
-                    } header: { Text("Projeto inteiro") } footer: { Text("As elevações saem na tela de cada cômodo. No IFC, a espessura das paredes é assumida, porque o LiDAR só vê a face interna.") }
+                    } header: { Text("Projeto inteiro") } footer: { Text("As elevações saem na tela de cada cômodo. As paredes saem com 15 cm onde a espessura não foi medida nem digitada, porque o LiDAR só vê a face interna.") }
                 }
             }
             .disabled(working != nil)

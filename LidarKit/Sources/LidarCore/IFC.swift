@@ -3,9 +3,6 @@ import simd
 
 /// Modelo em IFC4 (STEP), em metros: andares, ambientes, paredes com vãos, portas, janelas e pontos elétricos visíveis.
 public enum IFC {
-    /// O LiDAR só vê a face interna. Cada cômodo leva metade de uma parede comum de 15 cm, para fora da face medida.
-    static let assumedThickness = 0.075
-
     public static func render(project: Project, date: Date = Date()) throws -> Data {
         guard project.rooms.contains(where: { !$0.walls.isEmpty }) else { throw FloorPlanError.nothingToDraw }
         guard project.rooms.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
@@ -67,8 +64,9 @@ public enum IFC {
             storeys.append(storey)
             describe(storey, [("Origem da altura", level.origin.rawValue)])
             var elements: [String] = [], spaces: [String] = []
-            for room in floor.rooms.map({ $0.placed ?? $0 }) {
-                let h = room.ceilingHeight.value, t = assumedThickness
+            let rooms = floor.rooms.map { $0.placed ?? $0 }
+            for (room, bodies) in zip(rooms, wallBodies(rooms)) {
+                let h = room.ceilingHeight.value
                 if let area = room.area {
                     let space = add("IFCSPACE(\(guid(room.id)),$,\(text(room.name)),$,$,\(placement(place, 0, 0, 0)),\(prism(room.outline.map(\.start), from: 0, height: h)),\(text(room.name)),.ELEMENT.,.INTERNAL.,$)")
                     spaces.append(space)
@@ -78,18 +76,20 @@ public enum IFC {
                 let tags = FloorPlanPDF.tagged(room.openings)
                 for (i, w) in room.walls.enumerated() where w.length.value > 0.01 {
                     let length = w.length.value, span = room.span(of: w), wallPlace = placement(place, w.start.x, w.start.y, 0, w.direction)
-                    // Eixo x ao longo da parede; o cômodo fica do lado do y positivo.
-                    let wall = add("IFCWALL(\(guid(w.id)),$,\(text("\(room.name) \(wallTag(i))")),$,$,\(wallPlace),\(box(0, length, -t, 0, span.bottom, span.height.value)),$,.NOTDEFINED.)")
+                    // Eixo x ao longo da parede; no contorno, o cômodo fica do lado do y positivo.
+                    let body = bodies[i], d = w.direction, left = SIMD2(-d.y, d.x), side = simd_dot(body.outward, left)
+                    let local = body.footprint.map { SIMD2(simd_dot($0 - w.start, d), simd_dot($0 - w.start, left)) }
+                    let wall = add("IFCWALL(\(guid(w.id)),$,\(text("\(room.name) \(wallTag(i))")),$,$,\(wallPlace),\(prism(signedArea(local) < 0 ? local.reversed() : local, from: span.bottom, height: span.height.value)),$,.NOTDEFINED.)")
                     elements.append(wall)
-                    describe(wall, [("Origem do comprimento", w.lengthOrigin.rawValue), ("Espessura", "assumida, não medida"), ("Origem da altura", span.height.origin.rawValue)])
+                    describe(wall, [("Origem do comprimento", w.lengthOrigin.rawValue), ("Espessura (m)", metres(body.thickness)), ("Origem da espessura", body.thickness.origin.rawValue), ("Origem da altura", span.height.origin.rawValue)])
                     for (tag, o) in tags where o.wallID == w.id {
-                        let a = max(0, o.center - o.width.value / 2), b = min(length, o.center + o.width.value / 2)
+                        let a = max(0, o.center - o.width.value / 2), b = min(length, o.center + o.width.value / 2), t = body.piece(at: (a + b) / 2).depth, far = body.through(a, b) + 0.05
                         let low = max(0, o.sill.value), high = min(h, o.sill.value + o.height.value)
                         guard b - a > 0.05, high - low > 0.05 else { continue }
-                        let hole = add("IFCOPENINGELEMENT(\(guid()),$,\(text(tag)),$,$,\(placement(wallPlace, 0, 0, 0)),\(box(a, b, -t - 0.05, 0.05, low, high - low)),$,.OPENING.)")
+                        let hole = add("IFCOPENINGELEMENT(\(guid()),$,\(text(tag)),$,$,\(placement(wallPlace, 0, 0, 0)),\(box(a, b, min(far * side, -0.05 * side), max(far * side, -0.05 * side), low, high - low)),$,.OPENING.)")
                         _ = add("IFCRELVOIDSELEMENT(\(guid()),$,$,$,\(wall),\(hole))")
                         guard o.kind != .opening else { continue }
-                        let shape = box(a, b, -t * 0.75, -t * 0.25, low, high - low), own = placement(wallPlace, 0, 0, 0)
+                        let shape = box(a, b, min(t * 0.75 * side, t * 0.25 * side), max(t * 0.75 * side, t * 0.25 * side), low, high - low), own = placement(wallPlace, 0, 0, 0)
                         let size = "\(n(high - low)),\(n(b - a))"
                         let part = o.kind == .door
                             ? add("IFCDOOR(\(guid(o.id)),$,\(text(tag)),$,$,\(own),\(shape),$,\(size),.DOOR.,.NOTDEFINED.,$)")

@@ -20,28 +20,32 @@ struct SectionSpan {
     var from: Double, to: Double
     /// Vão cortado em cada ponta, quando há.
     var fromOpening: Opening?, toOpening: Opening?
+    /// Parede cortada em cada ponta: índice em `walls` e distância do início dela.
+    var fromWall: (index: Int, along: Double), toWall: (index: Int, along: Double)
 }
 
 extension Room {
     func spans(_ cut: SectionCut) -> [SectionSpan] {
-        var hits: [(s: Double, opening: Opening?)] = []
-        for w in outline {
+        var hits: [(s: Double, opening: Opening?, wall: (index: Int, along: Double))] = []
+        for (i, w) in walls.enumerated() where isClosed && w.inOutline {
             // Lado do plano com meio-aberto: um canto exatamente no corte conta uma vez.
             let a = simd_dot(w.start - cut.point, cut.view), b = simd_dot(w.end - cut.point, cut.view)
             guard (a < 0) != (b < 0) else { continue }
             let t = a / (a - b), along = t * w.length.value
             hits.append((simd_dot(w.start + (w.end - w.start) * t - cut.point, cut.along),
-                         openings.first { $0.wallID == w.id && abs($0.center - along) <= $0.width.value / 2 }))
+                         openings.first { $0.wallID == w.id && abs($0.center - along) <= $0.width.value / 2 }, (i, along)))
         }
         hits.sort { $0.s < $1.s }
-        return stride(from: 0, to: hits.count - 1, by: 2).map { SectionSpan(from: hits[$0].s, to: hits[$0 + 1].s, fromOpening: hits[$0].opening, toOpening: hits[$0 + 1].opening) }
+        return stride(from: 0, to: hits.count - 1, by: 2).map { i in
+            SectionSpan(from: hits[i].s, to: hits[i + 1].s, fromOpening: hits[i].opening, toOpening: hits[i + 1].opening, fromWall: hits[i].wall, toWall: hits[i + 1].wall)
+        }
     }
 }
 
 extension FloorPlanPDF {
     /// Corte de um cômodo.
     public static func renderSection(project: Project, room: Room, cut: SectionCut, date: Date = Date(), preview: Bool = false) throws -> Data {
-        try section(project, [(Measure(0, .measured), [room])], room.name, cut, date, preview)
+        try section(project, [(Measure(0, .measured), [project.measuringWalls(of: room)])], room.name, cut, date, preview)
     }
 
     /// Corte do prédio, com os cômodos posicionados de todos os andares.
@@ -55,8 +59,16 @@ extension FloorPlanPDF {
                                 _ date: Date, _ preview: Bool) throws -> Data {
         let all = storeys.flatMap(\.rooms)
         guard preview || all.allSatisfy({ $0.reviewedAt != nil }) else { throw FloorPlanError.notReviewed }
-        let parts = storeys.flatMap { storey in storey.rooms.flatMap { room in room.spans(cut).map { (level: storey.level, room: room, span: $0) } } }
-        guard let left = parts.map(\.span.from).min(), let right = parts.map(\.span.to).max(),
+        let bodies = storeys.map { wallBodies($0.rooms) }
+        /// Espessura que o corte atravessa: cresce quando ele passa enviesado pela parede.
+        func thickness(_ body: WallBody, _ s: Double) -> (own: Double, through: Double) {
+            let p = body.piece(at: s), slope = max(1 / 3, abs(simd_dot(body.outward, cut.along)))
+            return (p.depth / slope, p.through / slope)
+        }
+        let parts = zip(storeys, bodies).flatMap { storey, bodies in zip(storey.rooms, bodies).flatMap { room, own in room.spans(cut).map { span in
+            (level: storey.level, room: room, span: span, before: thickness(own[span.fromWall.index], span.fromWall.along), after: thickness(own[span.toWall.index], span.toWall.along))
+        } } }
+        guard let left = parts.map({ $0.span.from - $0.before.own }).min(), let right = parts.map({ $0.span.to + $0.after.own }).max(),
               let bottom = parts.map(\.level.value).min(), let top = parts.map({ $0.level.value + $0.room.ceilingHeight.value }).max(), top > bottom else {
             throw FloorPlanError.nothingToDraw
         }
@@ -71,20 +83,27 @@ extension FloorPlanPDF {
             return CGRect(x: p.x, y: p.y, width: (b - a) * k, height: max(0, high - low) * k)
         }
 
-        // Parede entre dois cômodos vizinhos do mesmo andar: aqui a espessura é conhecida, é o vazio entre as faces.
-        for storey in storeys {
-            let own = storey.rooms.flatMap { room in room.spans(cut).map { (room, $0) } }.sorted { $0.1.from < $1.1.from }
-            for (a, b) in zip(own, own.dropFirst()) where b.1.from > a.1.to && b.1.from - a.1.to < 0.45 {
-                let z = storey.level.value, high = min(a.0.ceilingHeight.value, b.0.ceilingHeight.value)
-                c.setFillColor(CGColor(gray: 0.75, alpha: 1))
-                c.fill(rect(a.1.to, b.1.from, z, z + high))
-                if let o = a.1.toOpening ?? b.1.fromOpening {
-                    c.setFillColor(CGColor(gray: 1, alpha: 1))
-                    c.fill(rect(a.1.to, b.1.from, z + o.sill.value, z + min(high, o.sill.value + o.height.value)))
-                }
+        // Paredes cortadas, para fora das faces internas. Os vãos vêm depois de todas, e furam também a metade do vizinho.
+        c.setFillColor(CGColor(gray: 0.75, alpha: 1))
+        c.setStrokeColor(black)
+        c.setLineWidth(0.6)
+        for p in parts {
+            let z = p.level.value, top = z + p.room.ceilingHeight.value
+            for (wall, shared) in [(rect(p.span.from - p.before.own, p.span.from, z, top), p.before.own < p.before.through), (rect(p.span.to, p.span.to + p.after.own, z, top), p.after.own < p.after.through)] {
+                c.fill(wall)
+                if !shared { c.stroke(wall) }
             }
         }
-        for (level, room, span) in parts {
+        for p in parts {
+            for (a, b, opening) in [(p.span.from - p.before.through, p.span.from, p.span.fromOpening), (p.span.to, p.span.to + p.after.through, p.span.toOpening)] {
+                guard let o = opening else { continue }
+                let hole = rect(a, b, p.level.value + o.sill.value, p.level.value + min(p.room.ceilingHeight.value, o.sill.value + o.height.value))
+                c.setFillColor(CGColor(gray: 1, alpha: 1))
+                c.fill(hole)
+                c.stroke(hole)
+            }
+        }
+        for (level, room, span, _, _) in parts {
             let z = level.value, h = room.ceilingHeight.value
             // Ao fundo: vãos das paredes de frente para quem olha, dentro do trecho cortado.
             for (tag, o) in tagged(room.openings) {
@@ -145,7 +164,7 @@ extension FloorPlanPDF {
         paragraph("""
         * deduzido, conferir em campo.
 
-        Mostra as faces internas. Laje, viga, forro acima do gesso e fundação não foram medidos e não aparecem. Entre dois cômodos vizinhos, o cinza é o vazio entre as faces medidas, tomado como parede.
+        As cotas são das faces internas. Em cinza, as paredes cortadas. \(thicknessNote(bodies.flatMap { $0 })) Laje, viga, forro acima do gesso e fundação não foram medidos e não aparecem.
 
         Não use este desenho para decidir onde furar, cortar ou demolir. A responsabilidade técnica é do profissional que assina.
         """, CGRect(x: x, y: block.minY + 3 * mm, width: width, height: 45 * mm), c)

@@ -82,6 +82,10 @@ struct ReviewView: View {
                             .accessibilityLabel("Medida de trena da parede \(tag)")
                     }
                 }
+                LabeledContent("Espessura das paredes") {
+                    TextField("0,15 assumida", value: thickness, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Espessura das paredes do cômodo, em metros")
+                }
                 if let r = TapeReport(room.walls) {
                     LabeledContent("Erro médio (\(r.count))", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.meanError * 100))
                         .foregroundStyle(r.meanError <= 0.02 ? .green : .red)
@@ -97,7 +101,7 @@ struct ReviewView: View {
                     }
                 }
             } header: { Text("Paredes, em metros") } footer: {
-                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Medir de novo desfaz.")
+                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Medir de novo desfaz.\n\nA espessura vale para todas as paredes do cômodo: meça na lateral de uma porta. Em branco, o app usa a distância até o cômodo vizinho ou, sem vizinho, 15 cm.")
             }
 
             Section {
@@ -219,6 +223,15 @@ struct ReviewView: View {
             .compactMap { $0 }.joined(separator: " e ")
     }
 
+    /// Um valor só para o cômodo. Aparece preenchido quando foi digitado, e em branco volta à dedução.
+    private var thickness: Binding<Double?> {
+        let first = room.walls.first?.thickness, typed = first?.origin == .manual && room.walls.allSatisfy { $0.thickness == first } ? first?.value : nil
+        return Binding(get: { typed }, set: { v in
+            if let v, !(0.03...1).contains(v) { return }
+            guard v != typed else { return }
+            for i in room.walls.indices { room.walls[i].thickness = v.map { Measure($0, .manual) } }
+        })
+    }
     private var plaster: Bool { room.hasPlasterCeiling == true }
     private var saved: Room? { library.project(projectID)?.room(room.id) }
     private var hasFrames: Bool {

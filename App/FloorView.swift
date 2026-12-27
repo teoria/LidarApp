@@ -25,7 +25,9 @@ struct FloorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $joining) {
                 if let room = floor.rooms.first(where: { $0.id == selected }) {
-                    JoinView(room: room, others: floor.rooms.filter { $0.id != room.id && $0.placement != nil }) { place(room.id, $0) }
+                    JoinView(room: room, others: floor.rooms.filter { $0.id != room.id && $0.placement != nil }) { own, other, theirs, thickness in
+                        library.update(projectID) { $0.join(room.id, own, to: other, theirs, thickness: thickness) }
+                    }
                 }
             }
         }
@@ -170,11 +172,11 @@ private struct Fit {
 private struct JoinView: View {
     let room: Room
     let others: [Room]
-    let done: (GravityTransform) -> Void
+    let done: (_ own: Opening.ID, _ other: Room.ID, _ theirs: Opening.ID, _ thickness: Measure) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var own: Opening.ID?
     @State private var theirs: Choice?
-    @State private var thickness = 0.15
+    @State private var thickness = Wall.standardThickness
     private struct Choice: Hashable { let room: Room.ID, opening: Opening.ID }
 
     var body: some View {
@@ -209,8 +211,8 @@ private struct JoinView: View {
                         endEditing()
                         Task {
                             try? await Task.sleep(for: .seconds(0.1))
-                            if let own, let theirs, let other = others.first(where: { $0.id == theirs.room }),
-                               let t = room.placement(joining: own, to: other, at: theirs.opening, thickness: min(max(thickness, 0), 1)) { done(t) }
+                            // O padrão que ninguém mudou continua sendo uma dedução.
+                            if let own, let theirs { done(own, theirs.room, theirs.opening, Measure(min(max(thickness, 0.03), 1), thickness == Wall.standardThickness ? .deduced : .manual)) }
                             dismiss()
                         }
                     }.disabled(own == nil || theirs == nil)

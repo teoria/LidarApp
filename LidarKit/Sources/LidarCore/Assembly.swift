@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import simd
 
@@ -20,14 +21,16 @@ extension Room {
 
     private func gap(_ id: Opening.ID) -> (center: SIMD2<Double>, normal: SIMD2<Double>)? {
         guard let o = openings.first(where: { $0.id == id }), let w = walls.first(where: { $0.id == o.wallID }) else { return nil }
-        let d = w.direction
-        var n = SIMD2(-d.y, d.x)
+        return (w.start + w.direction * o.center, inward(w))
+    }
+
+    /// Normal da parede para dentro do cômodo.
+    func inward(_ w: Wall) -> SIMD2<Double> {
+        let n = SIMD2(-w.direction.y, w.direction.x)
         // Fora do contorno a parede não tem lado definido: vale o lado onde está o resto do cômodo.
-        if !w.inOutline || !isClosed {
-            let middle = walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(walls.count)
-            if simd_dot(middle - w.start, n) < 0 { n = -n }
-        }
-        return (w.start + d * o.center, n)
+        guard !w.inOutline || !isClosed else { return n }
+        let middle = walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(walls.count)
+        return simd_dot(middle - w.start, n) < 0 ? -n : n
     }
 
     /// Área em comum com outro cômodo, os dois já em coordenadas do projeto. Numa planta certa é zero.
@@ -87,6 +90,22 @@ extension Project {
         else if b == 0, floors[a].level?.origin != .manual { floors[a].level = Measure(-rise, .measured) }
     }
 
+    /// Encaixa um cômodo no vizinho pelo vão comum e guarda a espessura nas duas paredes: aqui ela vem do usuário, e não do vazio que sobrou.
+    @discardableResult
+    public mutating func join(_ id: Room.ID, _ own: Opening.ID, to other: Room.ID, _ theirs: Opening.ID, thickness: Measure) -> Bool {
+        guard var a = room(id), var b = room(other), let t = a.placement(joining: own, to: b, at: theirs, thickness: thickness.value) else { return false }
+        a.placement = t
+        func mark(_ room: inout Room, _ opening: Opening.ID) {
+            guard let wall = room.openings.first(where: { $0.id == opening })?.wallID, let i = room.walls.firstIndex(where: { $0.id == wall }) else { return }
+            if room.walls[i].thickness?.origin != .manual || thickness.origin == .manual { room.walls[i].thickness = thickness }
+        }
+        mark(&a, own)
+        mark(&b, theirs)
+        upsert(a)
+        upsert(b)
+        return true
+    }
+
     /// Lugar vago à direita do que já está na planta. Sem nada posicionado, é a própria posição da gravação.
     public func freeSpot(for room: Room) -> GravityTransform {
         let taken = floors.flatMap(\.placedRooms).flatMap(\.walls).flatMap { [$0.start, $0.end] }, own = room.walls.flatMap { [$0.start, $0.end] }
@@ -119,4 +138,132 @@ extension Project {
 extension Room {
     /// O ponto cai dentro do contorno.
     public func encloses(_ p: SIMD2<Double>) -> Bool { isClosed && contains(outline.map(\.start), p) }
+}
+
+// MARK: Espessura das paredes
+
+/// Parede com corpo: a face medida é a interna, e o resto cresce para fora do cômodo.
+struct WallBody {
+    /// Da parede inteira: digitada, medida entre dois cômodos ou deduzida.
+    var thickness: Measure
+    /// Normal para fora do cômodo.
+    var outward: SIMD2<Double>
+    /// Trechos ao longo da parede. `through` vai até a outra face; `depth` é o que este cômodo desenha, metade quando há outro atrás.
+    var pieces: [(from: Double, to: Double, depth: Double, through: Double)]
+    /// Contorno em planta, com os cantos externos em esquadria.
+    var footprint: [SIMD2<Double>] = []
+
+    func piece(at s: Double) -> (from: Double, to: Double, depth: Double, through: Double) { pieces.first { s <= $0.to } ?? pieces[pieces.count - 1] }
+    /// Até a outra face, no trecho inteiro de um vão.
+    func through(_ a: Double, _ b: Double) -> Double { pieces.filter { $0.from < b && $0.to > a }.map(\.through).max() ?? pieces[0].through }
+}
+
+/// Espessura e contorno de cada parede, na ordem de `rooms` e das paredes de cada um. Os cômodos têm de estar nas mesmas coordenadas.
+/// Duas faces frente a frente, com 5 a 40 cm de vazio, são a mesma parede vista dos dois lados: o vazio é a espessura medida.
+func wallBodies(_ rooms: [Room]) -> [[WallBody]] {
+    let faces = rooms.flatMap { r in r.walls.filter { $0.length.value > 0.01 }.map { (wall: $0, inward: r.inward($0)) } }
+    var bodies = rooms.map { room in room.walls.map { w -> WallBody in
+        let length = w.length.value
+        guard length > 0.01 else { return WallBody(thickness: w.thickness ?? Measure(Wall.standardThickness, .deduced), outward: .zero, pieces: [(0, length, 0, 0)]) }
+        let d = w.direction, out = -room.inward(w)
+        let behind = faces.compactMap { o -> (from: Double, to: Double, overlap: Double, thickness: Measure, gap: Double)? in
+            guard simd_dot(o.inward, out) > cos(3 * .pi / 180) else { return nil }
+            let a = simd_dot(o.wall.start - w.start, d), b = simd_dot(o.wall.end - w.start, d), from = max(0, min(a, b)), to = min(length, max(a, b))
+            guard to - from > 0.1 else { return nil }
+            let p = w.start + d * (from + to) / 2, gap = simd_dot(o.wall.start + o.wall.direction * simd_dot(p - o.wall.start, o.wall.direction) - p, out)
+            guard gap > 0.05 - 1e-6, gap < 0.4 + 1e-6 else { return nil }
+            // As paredes laterais do vizinho também encostam nesta: o trecho dividido passa um pouco dele.
+            return (max(0, from - Wall.standardThickness), min(length, to + Wall.standardThickness), to - from, w.thickness ?? o.wall.thickness ?? Measure(gap, .measured), gap)
+        }.sorted { $0.gap < $1.gap }
+        let alone = w.thickness ?? Measure(Wall.standardThickness, .deduced)
+        var pieces: [(from: Double, to: Double, depth: Double, through: Double)] = []
+        let stops = ([0, length] + behind.flatMap { [$0.from, $0.to] }).sorted()
+        for (a, b) in zip(stops, stops.dropFirst()) where b - a > 1e-6 {
+            let other = behind.first { $0.from < (a + b) / 2 && $0.to > (a + b) / 2 }
+            let through = other.map { min($0.thickness.value, $0.gap) } ?? alone.value, depth = other == nil ? through : through / 2
+            if let last = pieces.last, last.depth == depth, last.through == through { pieces[pieces.count - 1].to = b } else { pieces.append((a, b, depth, through)) }
+        }
+        return WallBody(thickness: behind.max { $0.overlap < $1.overlap }?.thickness ?? alone, outward: out, pieces: pieces)
+    } }
+    for (r, room) in rooms.enumerated() {
+        for (i, w) in room.walls.enumerated() where w.length.value > 0.01 {
+            let own = bodies[r][i], d = w.direction, length = w.length.value
+            /// Encontro das faces externas no canto. Sem vizinha, ou quase em linha com ela, a ponta sai reta.
+            func corner(_ p: SIMD2<Double>, _ depth: Double) -> SIMD2<Double> {
+                let square = p + own.outward * depth
+                guard let j = room.walls.indices.first(where: { j in
+                    let o = room.walls[j]
+                    return j != i && o.inOutline == w.inOutline && o.length.value > 0.01 && min(simd_distance(o.start, p), simd_distance(o.end, p)) < 1e-3
+                }) else { return square }
+                let o = bodies[r][j], theirs = simd_distance(room.walls[j].start, p) < 1e-3 ? o.pieces[0].depth : o.pieces[o.pieces.count - 1].depth
+                let a = own.outward, b = o.outward, det = a.x * b.y - a.y * b.x
+                guard abs(det) > 0.2 else { return square }
+                let x = SIMD2(depth * b.y - theirs * a.y, theirs * a.x - depth * b.x) / det
+                return simd_length(x) < 3 * max(depth, theirs) ? p + x : square
+            }
+            let last = own.pieces[own.pieces.count - 1].depth
+            let a = corner(w.start, own.pieces[0].depth), b = corner(w.end, last)
+            let from = simd_dot(a - w.start, d), to = simd_dot(b - w.start, d)
+            if to - from < 1e-6 {
+                // Ponta de um pilar estreito: as duas esquadrias se cruzam antes da face externa.
+                bodies[r][i].footprint = [w.start, w.end, w.start + (a - w.start) * (length / (from + length - to))]
+                continue
+            }
+            var outline = [w.start, w.end, b]
+            for (p, q) in zip(own.pieces, own.pieces.dropFirst()).reversed() where p.to > from && p.to < to {
+                let foot = w.start + d * p.to
+                outline += [foot + own.outward * q.depth, foot + own.outward * p.depth]
+            }
+            bodies[r][i].footprint = outline + [a]
+        }
+    }
+    return bodies
+}
+
+/// Todas as paredes numa forma só, com os vãos recortados. Em milímetros, nas coordenadas de `rooms`.
+func wallMass(_ rooms: [Room], _ bodies: [[WallBody]]) -> CGPath {
+    func shape(_ p: [SIMD2<Double>]) -> CGPath {
+        let path = CGMutablePath()
+        path.addLines(between: p.map { CGPoint(x: $0.x * 1000, y: $0.y * 1000) })
+        path.closeSubpath()
+        return path
+    }
+    var mass: CGPath = CGMutablePath()
+    for body in bodies.joined() where body.footprint.count > 2 { mass = mass.union(shape(body.footprint)) }
+    for (room, own) in zip(rooms, bodies) {
+        for (w, body) in zip(room.walls, own) where !body.footprint.isEmpty {
+            for (_, a, b) in room.holes(in: w) {
+                let near = body.outward * -0.001, far = body.outward * (body.through(a, b) + 0.001), p = w.start + w.direction * a, q = w.start + w.direction * b
+                mass = mass.subtracting(shape([p + near, q + near, q + far, p + far]))
+            }
+        }
+    }
+    return mass
+}
+
+extension Room {
+    /// Vãos de uma parede, do início para o fim, cortados nas pontas dela.
+    func holes(in wall: Wall) -> [(opening: Opening, from: Double, to: Double)] {
+        let length = wall.length.value
+        return openings.filter { $0.wallID == wall.id }.map { o in
+            (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
+        }.filter { $0.2 > $0.1 }.sorted { $0.1 < $1.1 }
+    }
+}
+
+extension Project {
+    /// O cômodo com a espessura que se mede entre ele e os vizinhos do andar, para a folha de um cômodo só.
+    func measuringWalls(of room: Room) -> Room {
+        guard let own = room.placed, let floor = floors.first(where: { $0.rooms.contains { $0.id == room.id } }) else { return room }
+        var out = room
+        for (i, body) in wallBodies([own] + floor.rooms.filter { $0.id != room.id }.compactMap(\.placed))[0].enumerated() where body.thickness.origin != .deduced {
+            out.walls[i].thickness = body.thickness
+        }
+        return out
+    }
+}
+
+/// Frase das pranchas sobre a espessura.
+func thicknessNote(_ bodies: [[WallBody]]) -> String {
+    bodies.joined().contains { $0.thickness.origin == .deduced } ? "Espessura de 15 cm assumida onde não foi medida." : "Espessura das paredes medida ou digitada."
 }

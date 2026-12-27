@@ -34,7 +34,7 @@ public struct FloorPlanPDF {
 
     /// Planta de um cômodo. `preview` marca a folha como prévia, dá letra às paredes e dispensa a revisão. Não serve para entrega.
     public static func render(project: Project, room: Room, sheet kind: Sheet = .dimensions, date: Date = Date(), preview: Bool = false) throws -> Data {
-        try render(project, [room], floor: nil, kind, date, preview)
+        try render(project, [project.measuringWalls(of: room)], floor: nil, kind, date, preview)
     }
 
     /// Planta única do andar, com os cômodos já posicionados.
@@ -59,7 +59,8 @@ public struct FloorPlanPDF {
         // A parede mais longa fica na horizontal.
         let d = longest.direction
         func turned(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * d.x + p.y * d.y, -p.x * d.y + p.y * d.x) }
-        let ends = walls.flatMap { [turned($0.start), turned($0.end)] }
+        let bodies = wallBodies(rooms), mass = wallMass(rooms, bodies)
+        let ends = walls.flatMap { [turned($0.start), turned($0.end)] } + bodies.joined().flatMap(\.footprint).map(turned)
         let low = ends.reduce(ends[0], simd_min), high = ends.reduce(ends[0], simd_max)
         let (sheet, block, area) = frame(style, c)
         let scale = style.fitting(high - low, in: area.size), k = 1000 / Double(scale) * mm
@@ -68,17 +69,28 @@ public struct FloorPlanPDF {
             return CGPoint(x: area.midX + q.x * k, y: area.midY + q.y * k)
         }
 
+        // Paredes com corpo. As faces internas vêm por cima, na cor da origem da medida.
+        let o = at(.zero), east = at(SIMD2(1, 0)), north = at(SIMD2(0, 1))
+        var toPage = CGAffineTransform(a: (east.x - o.x) / 1000, b: (east.y - o.y) / 1000, c: (north.x - o.x) / 1000, d: (north.y - o.y) / 1000, tx: o.x, ty: o.y)
+        if let shape = mass.copy(using: &toPage) {
+            c.addPath(shape)
+            c.setFillColor(CGColor(gray: 0.88, alpha: 1))
+            c.setStrokeColor(kind == .dimensions ? black : gray)
+            c.setLineWidth(0.7)
+            c.drawPath(using: .fillStroke)
+        }
+
         // Numeração única na folha. Cada vão fica com o cômodo dele: identificadores podem se repetir entre cômodos.
         var tags: [(String, Opening)] = [], next = 0
         let numbered = tagged(rooms.flatMap(\.openings))
-        for room in rooms {
+        for (room, bodies) in zip(rooms, bodies) {
             let own = Array(numbered[next..<next + room.openings.count])
             next += own.count
             tags += own
-            for wall in room.walls { draw(wall, room, at, c, kind) }
+            for (wall, body) in zip(room.walls, bodies) { draw(wall, body, room, at, c, kind) }
             switch kind {
             case .dimensions:
-                for wall in room.walls { if floor == nil { dimension(wall, at, c) } else { along(wall, room, metres(wall.length), 6.5, color(wall.lengthOrigin), at, c) } }
+                for (wall, body) in zip(room.walls, bodies) { if floor == nil { dimension(wall, body.pieces.map(\.depth).max()! * k, at, c) } else { along(wall, room, metres(wall.length), 6.5, color(wall.lengthOrigin), at, c) } }
                 for (tag, o) in own { if let w = room.walls.first(where: { $0.id == o.wallID }) { label(tag, o, w, at, c) } }
             case .electrical:
                 for point in room.electricalPoints where point.status != .rejected { draw(point, room, at, c) }
@@ -113,7 +125,7 @@ public struct FloorPlanPDF {
             }
             previewStamp(sheet, c)
         }
-        titleBlock(block, project, rooms, floor, kind, tags, scale, style, date, c)
+        titleBlock(block, project, rooms, floor, kind, tags, thicknessNote(bodies), scale, style, date, c)
         c.endPDFPage()
         c.closePDF()
         return data as Data
@@ -154,41 +166,30 @@ public struct FloorPlanPDF {
 
     // MARK: Desenho
 
-    private static func draw(_ wall: Wall, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext, _ kind: Sheet) {
+    private static func draw(_ wall: Wall, _ body: WallBody, _ room: Room, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext, _ kind: Sheet) {
         let electrical = kind == .electrical
         // Na planta de pontos a cor diz se a parede foi verificada, e não a origem da medida.
         let stroke = electrical ? (wall.isElectricallyVerified ? gray : deducedColor) : color(wall.lengthOrigin)
-        let thick: CGFloat = kind == .dimensions ? 2.2 : 1.2, solid: [CGFloat] = electrical && !wall.isElectricallyVerified ? [6, 3] : []
+        let thick: CGFloat = kind == .dimensions ? 1.4 : 1, solid: [CGFloat] = electrical && !wall.isElectricallyVerified ? [6, 3] : []
         let length = wall.length.value, d = wall.direction
-        let openings = room.openings.filter { $0.wallID == wall.id }.map { o in
-            (o, max(0, min(length, o.center - o.width.value / 2)), max(0, min(length, o.center + o.width.value / 2)))
-        }.sorted { $0.1 < $1.1 }
-        func line(_ a: Double, _ b: Double, _ width: CGFloat, dash: [CGFloat] = []) {
+        /// `out`: distância da face interna, para fora.
+        func line(_ a: Double, _ b: Double, _ width: CGFloat, out: Double = 0, dash: [CGFloat] = []) {
             guard b > a else { return }
             c.setLineWidth(width)
             c.setLineDash(phase: 0, lengths: dash)
-            c.strokeLineSegments(between: [at(wall.start + d * a), at(wall.start + d * b)])
+            c.strokeLineSegments(between: [at(wall.start + d * a + body.outward * out), at(wall.start + d * b + body.outward * out)])
             c.setLineDash(phase: 0, lengths: [])
         }
         c.setStrokeColor(stroke)
         var from = 0.0
-        for (o, a, b) in openings {
+        for (o, a, b) in room.holes(in: wall) {
             line(from, a, thick, dash: solid)
-            c.setStrokeColor(black)
+            c.setStrokeColor(kind == .dimensions ? black : gray)
+            let far = body.through(a, b)
             switch o.kind {
-            case .window: line(a, b, 0.6)
-            case .door, .opening: line(a, b, 0.5, dash: [3, 2])
-            }
-            // Ombreiras.
-            let n = normal(at(wall.start), at(wall.end))
-            c.setLineWidth(0.8)
-            for s in [a, b] {
-                let p = at(wall.start + d * s)
-                c.strokeLineSegments(between: [p.offset(n.x * 3, n.y * 3), p.offset(-n.x * 3, -n.y * 3)])
-            }
-            if o.kind == .window {
-                let p = at(wall.start + d * a), q = at(wall.start + d * b)
-                c.strokeLineSegments(between: [p.offset(n.x * 2, n.y * 2), q.offset(n.x * 2, n.y * 2)])
+            // Peitoril nas duas faces e o vidro no meio.
+            case .window: for out in [0, far * 0.42, far * 0.58, far] { line(a, b, 0.5, out: out) }
+            case .door, .opening: for out in [0, far] { line(a, b, 0.4, out: out, dash: [3, 2]) }
             }
             c.setStrokeColor(stroke)
             from = max(from, b)
@@ -197,13 +198,13 @@ public struct FloorPlanPDF {
     }
 
     /// Cota do lado de fora. O contorno é anti-horário, então fora é a direita da parede.
-    private static func dimension(_ wall: Wall, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
-        let a = at(wall.start), b = at(wall.end), n = normal(a, b), off = 9 * mm
+    private static func dimension(_ wall: Wall, _ depth: CGFloat, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        let a = at(wall.start), b = at(wall.end), n = normal(a, b), off = depth + 7 * mm
         let p = a.offset(-n.x * off, -n.y * off), q = b.offset(-n.x * off, -n.y * off)
         c.setStrokeColor(gray)
         c.setLineWidth(0.4)
         for (e, f) in [(a, p), (b, q)] {
-            c.strokeLineSegments(between: [e.offset(-n.x * 5, -n.y * 5), f.offset(-n.x * 4, -n.y * 4)])
+            c.strokeLineSegments(between: [e.offset(-n.x * (depth + 4), -n.y * (depth + 4)), f.offset(-n.x * 4, -n.y * 4)])
         }
         c.strokeLineSegments(between: [p, q])
         c.setLineWidth(1)
@@ -218,8 +219,7 @@ public struct FloorPlanPDF {
 
     /// Texto junto à parede, por dentro, no maior trecho sem vão. Numa planta de vários cômodos a cota de fora cairia no vizinho.
     private static func along(_ wall: Wall, _ room: Room, _ s: String, _ size: CGFloat, _ ink: CGColor, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
-        let length = wall.length.value
-        let holes = room.openings.filter { $0.wallID == wall.id }.map { (max(0, $0.center - $0.width.value / 2), min(length, $0.center + $0.width.value / 2)) }.sorted { $0.0 < $1.0 }
+        let length = wall.length.value, holes = room.holes(in: wall).map { ($0.from, $0.to) }
         var best = (0.0, 0.0), from = 0.0
         for (a, b) in holes + [(length, length)] {
             if a - from > best.1 - best.0 { best = (from, a) }
@@ -373,7 +373,7 @@ public struct FloorPlanPDF {
         text(tag, p.offset(n.x * 10, n.y * 10 - 3), 8, bold: true, align: 0.5, c)
     }
 
-    private static func titleBlock(_ r: CGRect, _ project: Project, _ rooms: [Room], _ floor: Floor?, _ kind: Sheet, _ tags: [(String, Opening)],
+    private static func titleBlock(_ r: CGRect, _ project: Project, _ rooms: [Room], _ floor: Floor?, _ kind: Sheet, _ tags: [(String, Opening)], _ thickness: String,
                                    _ scale: Int, _ style: SheetStyle, _ date: Date, _ c: CGContext) {
         let x = r.minX + 4 * mm, width = r.width - 8 * mm
         var y = r.maxY - 7 * mm
@@ -443,7 +443,7 @@ public struct FloorPlanPDF {
         let notes = """
         Erro esperado de 1 a 2 cm\(floor == nil ? "" : " dentro de cada cômodo; entre cômodos pode ser maior"). Confira com trena as medidas críticas, como marcenaria e esquadrias.
 
-        \(kind == .ceiling ? "O teto é representado plano. O que há acima do forro não foi medido." : "O desenho mostra a face interna das paredes. A espessura não foi medida. O sentido de abertura das portas não é informado.")
+        \(kind == .ceiling ? "O teto é representado plano. O que há acima do forro não foi medido." : "As cotas são da face interna das paredes. \(thickness) O sentido de abertura das portas não é informado.")
 
         Este desenho não representa fiação, tubulação nem estrutura embutida. A responsabilidade técnica é do profissional que assina.
         """
