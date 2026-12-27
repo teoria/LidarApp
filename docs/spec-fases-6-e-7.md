@@ -11,6 +11,10 @@ Só cálculo, testado no Mac com cômodos simulados. Nada disto aparece no app a
 
 - Cada cômodo guarda `placement`, a posição dele no projeto. Há dois jeitos de obtê-la: escanear partindo de um cômodo pronto, ou encaixar pela porta na planta do andar.
 - Ao assumir a sessão, o RoomPlan zera a posição do aparelho e mantém a direção. Medido num iPhone 15 Pro. `OriginTracker` mede o salto, e `SessionManifest.origin` o guarda.
+- Se a posição do aparelho falhar numa continuação, `placements(in:)` propõe encaixes pelos cantos das paredes e o ICP escolhe. Sem encaixe, a gravação não é juntada.
+- `adjustedToTape` põe a parede medida com trena no comprimento digitado e reparte a diferença entre as outras, sem mudar os ângulos.
+- `Wall.gap` marca a parede que saiu mais baixa que as outras. A revisão sugere completar; o usuário pode dizer que ela é baixa mesmo.
+- Tentado e descartado: corrigir a deriva dentro de uma gravação por ICP, trecho por trecho. Os trechos ficavam mais coerentes entre si e mais longe das paredes do RoomPlan, com desvios de até 20 cm.
 - Andares com altura do piso medida, digitada ou deduzida (teto de baixo mais 15 cm, com asterisco).
 
 **Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; desenhar a escada; substituir a área repetida pelo dado melhor.

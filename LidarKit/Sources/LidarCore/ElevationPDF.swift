@@ -63,6 +63,16 @@ extension FloorPlanPDF {
                 plate("moldura \(metres(m))", CGPoint(x: frame.minX + 14 * mm, y: frame.maxY - m * k - 9), 7, gray, c)
             }
 
+            if let gap = wall.gap {
+                let span = room.span(of: wall), short = gap.answer == .short
+                c.setStrokeColor(deducedColor)
+                c.setLineWidth(short ? 1.4 : 0.8)
+                for (missing, y) in [(gap.below, gap.below), (gap.above, height.value - gap.above)] where missing > 0 {
+                    c.strokeLineSegments(between: [at(0, y), at(length, y)])
+                    plate(short ? "parede com \(metres(span.height))" : "completada \(metres(missing))*", CGPoint(x: frame.maxX - 18 * mm, y: at(0, y).y + 3), 7, deducedColor, c)
+                }
+            }
+
             // Cadeia de vãos embaixo, total mais embaixo, pé-direito à esquerda.
             var stops: [Double] = []
             for s in edges.map({ length - $0 }).sorted() where stops.isEmpty || s - stops.last! > 0.01 { stops.append(s) }

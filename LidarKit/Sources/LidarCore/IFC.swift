@@ -77,11 +77,11 @@ public enum IFC {
                 }
                 let tags = FloorPlanPDF.tagged(room.openings)
                 for (i, w) in room.walls.enumerated() where w.length.value > 0.01 {
-                    let length = w.length.value, wallPlace = placement(place, w.start.x, w.start.y, 0, w.direction)
+                    let length = w.length.value, span = room.span(of: w), wallPlace = placement(place, w.start.x, w.start.y, 0, w.direction)
                     // Eixo x ao longo da parede; o cômodo fica do lado do y positivo.
-                    let wall = add("IFCWALL(\(guid(w.id)),$,\(text("\(room.name) \(wallTag(i))")),$,$,\(wallPlace),\(box(0, length, -t, 0, 0, h)),$,.NOTDEFINED.)")
+                    let wall = add("IFCWALL(\(guid(w.id)),$,\(text("\(room.name) \(wallTag(i))")),$,$,\(wallPlace),\(box(0, length, -t, 0, span.bottom, span.height.value)),$,.NOTDEFINED.)")
                     elements.append(wall)
-                    describe(wall, [("Origem do comprimento", w.lengthOrigin.rawValue), ("Espessura", "assumida, não medida")])
+                    describe(wall, [("Origem do comprimento", w.lengthOrigin.rawValue), ("Espessura", "assumida, não medida"), ("Origem da altura", span.height.origin.rawValue)])
                     for (tag, o) in tags where o.wallID == w.id {
                         let a = max(0, o.center - o.width.value / 2), b = min(length, o.center + o.width.value / 2)
                         let low = max(0, o.sill.value), high = min(h, o.sill.value + o.height.value)

@@ -31,7 +31,8 @@ public struct Quantities: Codable, Sendable {
         floorArea = area
         // Teto assumido plano: é dedução mesmo com o contorno medido.
         ceilingArea = Measure(area.value, .deduced)
-        let gross = perimeter.value * height.value, wallOrigin = worst([perimeter.origin, height.origin])
+        let spans = room.outline.map { ($0.length.value, room.span(of: $0).height) }
+        let gross = spans.reduce(0) { $0 + $1.0 * $1.1.value }, wallOrigin = worst([perimeter.origin, height.origin] + spans.map(\.1.origin))
         grossWallArea = Measure(gross, wallOrigin)
         netWallArea = Measure(max(0, gross - holes.reduce(0) { $0 + $1.width * $1.height }), worst([wallOrigin] + holes.flatMap(\.origins)))
         let atFloor = holes.filter(\.floor)

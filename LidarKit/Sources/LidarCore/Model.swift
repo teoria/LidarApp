@@ -117,6 +117,8 @@ public struct Wall: Codable, Sendable, Identifiable {
     public var electricalCoverage: Double?
     /// Medida de trena digitada pelo usuário. Serve de gabarito, e só move a parede em `adjustedToTape`.
     public var tapeLength: Double?
+    /// Quanto faltou à parede no scan, embaixo e em cima, em relação às outras. Vazio quando ela saiu inteira.
+    public var gap: WallGap?
 
     public init(id: UUID, start: SIMD2<Double>, end: SIMD2<Double>, lengthOrigin: Origin, inOutline: Bool) {
         self.id = id
@@ -131,6 +133,25 @@ public struct Wall: Codable, Sendable, Identifiable {
 
     public var length: Measure { Measure(simd_distance(start, end), lengthOrigin) }
     public var direction: SIMD2<Double> { simd_normalize(end - start) }
+}
+
+/// Parede que saiu mais baixa que as outras. O app sugere completar; quem decide é o usuário, que sabe se é meia-parede.
+public struct WallGap: Codable, Sendable, Equatable {
+    public enum Answer: String, Codable, Sendable { case complete = "completar", short = "baixa" }
+    /// Do piso até onde a parede começou, e de onde ela acabou até o teto, em metros.
+    public var below: Double
+    public var above: Double
+    /// Vazio até o usuário responder. Até lá a parede vale inteira, como dedução.
+    public var answer: Answer?
+}
+
+extension Room {
+    /// Faixa de altura da parede: inteira, a não ser que o usuário tenha dito que ela é baixa mesmo.
+    public func span(of wall: Wall) -> (bottom: Double, height: Measure) {
+        guard let gap = wall.gap else { return (0, ceilingHeight) }
+        guard gap.answer == .short else { return (0, Measure(ceilingHeight.value, .deduced)) }
+        return (gap.below, Measure(max(0.05, ceilingHeight.value - gap.below - gap.above), .deduced))
+    }
 }
 
 public struct Opening: Codable, Sendable, Identifiable {

@@ -106,3 +106,25 @@ struct NoFrames: FrameSource {
     room.walls[host].tapeLength = 42  // vírgula esquecida
     #expect(throws: TapeFitError.inconsistent) { try room.adjustedToTape() }
 }
+
+@Test func shortWallIsSuggestedAndNotChangedAlone() async throws {
+    var scan = SyntheticRoom().scan
+    let whole = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    #expect(whole.walls.allSatisfy { $0.gap == nil })
+    // A parede de 1,60 m só começa em cima do rodapé, a 12 cm do chão.
+    let i = scan.surfaces.firstIndex { abs($0.width - 1.6) < 0.01 && $0.kind == .wall }!, id = scan.surfaces[i].id
+    scan.surfaces[i].height -= 0.12
+    scan.surfaces[i].center.y += 0.06
+    var room = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
+    let w = room.walls.firstIndex { $0.id == id }!
+    #expect(room.walls.filter { $0.gap != nil }.map(\.id) == [id])
+    #expect(abs(room.walls[w].gap!.below - 0.12) < 0.001 && room.walls[w].gap!.above == 0 && room.walls[w].gap!.answer == nil)
+    let full = Quantities(whole)!.grossWallArea.value
+    #expect(abs(Quantities(room)!.grossWallArea.value - full) < 0.001 && Quantities(room)!.grossWallArea.origin == .deduced)
+    room.walls[w].gap!.answer = .complete
+    #expect(abs(Quantities(room)!.grossWallArea.value - full) < 0.001)
+    room.walls[w].gap!.answer = .short
+    #expect(abs(Quantities(room)!.grossWallArea.value - (full - 1.6 * 0.12)) < 0.001)
+    #expect(room.keepingEdits(of: room).walls[w].gap?.answer == .short)
+    #expect(try !FloorPlanPDF.renderElevations(project: Project(name: "T"), room: room, preview: true).isEmpty)
+}

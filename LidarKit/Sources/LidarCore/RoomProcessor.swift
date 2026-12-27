@@ -63,6 +63,10 @@ public struct RoomProcessor: Sendable {
             let id = closing[i].map { mixed(walls[$0.0].id, walls[$0.1].id) } ?? walls[i].id
             var wall = Wall(id: id, start: reversed ? b : a, end: reversed ? a : b,
                             lengthOrigin: measured ? .measured : .deduced, inOutline: inOutline)
+            if i < walls.count {
+                let below = Double(walls[i].center.y - walls[i].height / 2) - floorY, above = ceilingY - Double(walls[i].center.y + walls[i].height / 2)
+                if max(below, above) > 0.05 { wall.gap = WallGap(below: below > 0.05 ? below : 0, above: above > 0.05 ? above : 0) }
+            }
             // Parede sem nenhum ponto num scan que tem profundidade é 0% vista, e não "sem dado".
             if hasDepth, i < walls.count {
                 let c = fitters[i].coverage()

@@ -26,6 +26,7 @@ struct ReviewView: View {
                     ForEach(room.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 }
             }
+            if room.walls.contains(where: { $0.gap != nil }) { suggestions }
             Section {
                 TextField("Nome", text: edit(\.name))
                 measure(plaster ? "Pé-direito até o gesso" : "Pé-direito", $room.ceilingHeight)
@@ -187,6 +188,35 @@ struct ReviewView: View {
         }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+    }
+
+    /// Paredes que saíram mais baixas que as outras. Nada muda sem resposta.
+    private var suggestions: some View {
+        Section {
+            ForEach($room.walls) { $wall in
+                if let gap = wall.gap {
+                    let tag = wallTag(room.walls.firstIndex { $0.id == wall.id } ?? 0)
+                    VStack(alignment: .leading, spacing: 10) {
+                        switch gap.answer {
+                        case nil:
+                            Text("A parede \(tag) saiu \(Int(((gap.below + gap.above) * 100).rounded())) cm mais baixa que as outras: \(place(gap)).")
+                            HStack {
+                                Button(gap.below > 0 ? (gap.above > 0 ? "Completar" : "Completar até o piso") : "Completar até o teto") { wall.gap?.answer = .complete }.buttonStyle(.borderedProminent)
+                                Button("É baixa mesmo") { wall.gap?.answer = .short }.buttonStyle(.bordered)
+                            }
+                        case .complete:
+                            LabeledContent("Parede \(tag): completada") { Button("Desfazer") { wall.gap?.answer = nil }.buttonStyle(.borderless) }
+                        case .short:
+                            LabeledContent("Parede \(tag): \(metres(room.span(of: wall).height)) m") { Button("Desfazer") { wall.gap?.answer = nil }.buttonStyle(.borderless) }
+                        }
+                    }
+                }
+            }
+        } header: { Text("Sugestões de ajuste") } footer: { Text("A altura completada é deduzida, não medida. Escolha “É baixa mesmo” para meia-parede ou teto rebaixado.") }
+    }
+    private func place(_ gap: WallGap) -> String {
+        [gap.below > 0 ? (gap.below <= 0.3 ? "começa acima do rodapé, e não na quina do chão" : "não chega ao piso") : nil, gap.above > 0 ? "não chega ao teto" : nil]
+            .compactMap { $0 }.joined(separator: " e ")
     }
 
     private var plaster: Bool { room.hasPlasterCeiling == true }
