@@ -39,9 +39,16 @@ struct ReviewView: View {
                     }
                     if let slab = room.slabHeight { LabeledContent("Altura até a laje", value: "\(metres(slab)) m") }
                 }
+                LabeledContent("Moldura do teto") {
+                    TextField("altura, ex.: 0,15", value: Binding(get: { room.mouldingHeight }, set: { v in
+                        if let v, !(0..<1).contains(v) { return }
+                        room.mouldingHeight = v == 0 ? nil : v
+                    }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Altura da moldura do teto, em metros")
+                }
                 if let area = room.area { LabeledContent("Área", value: "\(metres(area)) m²") }
             } header: { Text("Cômodo") } footer: {
-                Text("* deduzido, conferir em campo." + (plaster ? " O LiDAR não atravessa o gesso: meça a distância até a laje por uma abertura, ou deixe em branco." : ""))
+                Text("* deduzido, conferir em campo. O pé-direito vai até o teto plano; a moldura não entra na conta." + (plaster ? " O LiDAR não atravessa o gesso: meça a distância até a laje por uma abertura, ou deixe em branco." : ""))
             }
 
             if canContinue {

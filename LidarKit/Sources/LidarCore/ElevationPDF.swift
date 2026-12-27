@@ -64,6 +64,13 @@ extension FloorPlanPDF {
             c.setLineWidth(2)
             c.stroke(frame)
 
+            if let m = room.mouldingHeight, m > 0, m < height.value {
+                c.setStrokeColor(gray)
+                c.setLineWidth(0.8)
+                c.strokeLineSegments(between: [at(0, height.value - m), at(length, height.value - m)])
+                plate("moldura \(metres(m))", CGPoint(x: frame.minX + 14 * mm, y: frame.maxY - m * k - 9), 7, gray, c)
+            }
+
             // Cadeia de vãos embaixo, total mais embaixo, pé-direito à esquerda.
             var stops: [Double] = []
             for s in edges.map({ length - $0 }).sorted() where stops.isEmpty || s - stops.last! > 0.01 { stops.append(s) }

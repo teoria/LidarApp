@@ -47,6 +47,8 @@ public struct Room: Codable, Sendable, Identifiable {
     public var hasPlasterCeiling: Bool?
     /// Distância do gesso até a laje, digitada.
     public var plasterDrop: Double?
+    /// Altura da moldura (roda-teto) na parede, do teto para baixo. Não muda o pé-direito, que vai até o teto plano.
+    public var mouldingHeight: Double?
     /// As paredes formam um polígono fechado. Sem isso não há área.
     public var isClosed: Bool
     public var warnings: [String] = []

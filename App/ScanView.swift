@@ -69,18 +69,30 @@ private struct ScanContent: View {
         }
     }
 
+    /// O RoomPlan desenha o 3D do cômodo no pé da própria vista. Por isso ela termina onde os botões começam, sem nada por cima.
     private var scanning: some View {
-        ZStack {
-            CaptureView(view: controller.view).ignoresSafeArea()
-            Image(systemName: "plus").font(.title2).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
-            VStack(spacing: 12) {
-                if let text = controller.markNotice ?? controller.hint ?? (controller.depthMissing ? "Sem dados de profundidade. As medidas sairão como deduzidas." : nil) {
-                    Text(text).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
-                        .accessibilityAddTraits(.updatesFrequently)
+        VStack(spacing: 0) {
+            ZStack {
+                CaptureView(view: controller.view).ignoresSafeArea(edges: .top)
+                // A mira fica no centro da imagem da câmera, que é de onde a marcação mede.
+                Image(systemName: "plus").font(.title2).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .top) {
+                HStack(alignment: .top) {
+                    if let text = controller.markNotice ?? controller.hint ?? (controller.depthMissing ? "Sem dados de profundidade. As medidas sairão como deduzidas." : nil) {
+                        Text(text).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
+                            .accessibilityAddTraits(.updatesFrequently)
+                    }
+                    Spacer(minLength: 0)
+                    Minimap(walls: controller.sketch.walls, openEnds: controller.sketch.openEnds).frame(width: 100, height: 100)
                 }
-                Spacer()
-                HStack(alignment: .bottom) {
-                    Minimap(walls: controller.sketch.walls, openEnds: controller.sketch.openEnds).frame(width: 110, height: 110)
+                .padding()
+            }
+            VStack(spacing: 12) {
+                HStack {
+                    Label("\(controller.frameCount)", systemImage: "record.circle").foregroundStyle(.red)
+                        .accessibilityLabel("Gravando, \(controller.frameCount) quadros")
                     Spacer()
                     Menu {
                         ForEach(ElectricalPoint.Kind.allCases, id: \.self) { kind in
@@ -88,22 +100,20 @@ private struct ScanContent: View {
                         }
                     } label: {
                         Label(controller.markCount == 0 ? "Marcar ponto" : "Marcar ponto (\(controller.markCount))", systemImage: "powerplug")
-                            .padding(12).background(.thinMaterial, in: .capsule)
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityHint("Marca a tomada, o interruptor ou a luz que está na mira")
                 }
                 HStack {
                     Button("Sair") { leaving = true }.buttonStyle(.bordered)
                     Spacer()
-                    Label("\(controller.frameCount)", systemImage: "record.circle").foregroundStyle(.red)
-                        .accessibilityLabel("Gravando, \(controller.frameCount) quadros")
-                    Spacer()
                     Button("Finalizar") { Task { await controller.finish() } }.buttonStyle(.borderedProminent)
                         .disabled(controller.phase != .scanning)
                 }
-                .controlSize(.large).padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
+                .controlSize(.large)
             }
-            .padding()
+            .padding([.horizontal, .top]).padding(.bottom, 8)
+            .background(.black).environment(\.colorScheme, .dark)
         }
         .confirmationDialog("Sair sem gerar a planta?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Sair", role: .destructive) { controller.abandon(); dismiss() }

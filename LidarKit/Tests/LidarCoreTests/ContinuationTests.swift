@@ -1,4 +1,5 @@
 import Foundation
+import PDFKit
 import simd
 import Testing
 @testable import LidarCore
@@ -45,6 +46,7 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     old.name = "Sala de estar"
     old.hasPlasterCeiling = true
     old.plasterDrop = 0.15
+    old.mouldingHeight = 0.12
     old.walls[0].tapeLength = 4.21
     let door = old.openings.firstIndex { $0.kind == .door }!
     old.openings[door].kind = .opening
@@ -64,7 +66,7 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     #expect(room.id == old.id && room.name == "Sala de estar" && room.sessionID == session.manifest.id)
     #expect(room.walls.first { $0.id == old.walls[0].id }?.tapeLength == 4.21)
     #expect(room.openings.count == 1 && room.openings[0].kind == .opening && room.openings[0].width == Measure(0.9, .manual))
-    #expect(abs(room.slabHeight!.value - 2.85) < 0.02)
+    #expect(abs(room.slabHeight!.value - 2.85) < 0.02 && room.mouldingHeight == 0.12)
     #expect(room.electricalPoints.map(\.kind) == [.lightSwitch, .outlet])
     #expect(simd_distance(room.electricalPoints[0].position(in: room)!, place) < 0.02)
     #expect(!room.warnings.contains { $0.contains("Emenda") }, "\(room.warnings)")
@@ -99,5 +101,18 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     var json = try JSONSerialization.jsonObject(with: JSON.encoder.encode(room)) as! [String: Any]
     json["hasPlasterCeiling"] = nil
     json["plasterDrop"] = nil
+    json["mouldingHeight"] = nil
     #expect(try JSON.decoder.decode(Room.self, from: JSONSerialization.data(withJSONObject: json)).slabHeight == nil)
+}
+
+@Test func mouldingIsDrawnWithoutChangingHeight() async throws {
+    let s = SyntheticRoom()
+    var room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    #expect(!Quantities.csv([room]).contains("Moldura"))
+    let height = room.ceilingHeight, area = Quantities(room)!.netWallArea
+    room.mouldingHeight = 0.15
+    #expect(room.ceilingHeight == height && Quantities(room)!.netWallArea == area)
+    #expect(Quantities.csv([room]).contains("Moldura do teto;15,20;m"))
+    let pdf = try PDFDocument(data: FloorPlanPDF.renderElevations(project: Project(name: "T"), room: room, preview: true))
+    #expect(pdf?.page(at: 0)?.string?.contains("moldura 0,15") == true)
 }
