@@ -67,6 +67,8 @@ public struct Room: Codable, Sendable, Identifiable {
     public var placement: GravityTransform?
     /// Observações do levantamento, para o relatório.
     public var notes: String?
+    /// Vigas e rebaixos achados no teto. Entram na entrega só depois de confirmados.
+    public var beams: [Beam]?
 
     public init(name: String, sessionID: UUID? = nil, walls: [Wall], openings: [Opening],
                 ceilingHeight: Measure, isClosed: Bool, warnings: [String] = []) {
@@ -119,6 +121,13 @@ public struct Wall: Codable, Sendable, Identifiable {
     public var tapeLength: Double?
     /// Quanto faltou à parede no scan, embaixo e em cima, em relação às outras. Vazio quando ela saiu inteira.
     public var gap: WallGap?
+    /// Comparação com a parede oposta. Vazio quando não há oposta.
+    public var opposite: OppositeCheck?
+    /// Passagens do sensor por esta parede e quanto elas discordam. Vazio sem profundidade.
+    public var visits: WallVisits?
+    /// Digitada, ou medida entre dois cômodos. Vazia: vale `Wall.standardThickness`, como dedução.
+    public var thickness: Measure?
+    public static let standardThickness = 0.15
 
     public init(id: UUID, start: SIMD2<Double>, end: SIMD2<Double>, lengthOrigin: Origin, inOutline: Bool) {
         self.id = id
@@ -133,6 +142,42 @@ public struct Wall: Codable, Sendable, Identifiable {
 
     public var length: Measure { Measure(simd_distance(start, end), lengthOrigin) }
     public var direction: SIMD2<Double> { simd_normalize(end - start) }
+}
+
+/// Ângulo entre a parede e a que está de frente para ela.
+public struct OppositeCheck: Codable, Sendable, Equatable {
+    public var wallID: UUID
+    /// Em graus, antes do ajuste. Zero é paralela.
+    public var angle: Double
+    /// Quanto o ângulo afasta a ponta da parede, em metros, antes do ajuste.
+    public var drift: Double
+    /// O app pôs a parede paralela, porque a diferença cabia no erro do sensor.
+    public var adjusted: Bool
+}
+
+public struct WallVisits: Codable, Sendable, Equatable {
+    public var count: Int
+    /// Maior distância entre a posição da parede em duas passagens, em metros.
+    public var spread: Double
+}
+
+/// Viga ou rebaixo: faixa do teto mais baixa que o resto. `start` e `end` são o eixo dela na planta.
+public struct Beam: Codable, Sendable, Identifiable {
+    public var id: UUID
+    public var start: SIMD2<Double>
+    public var end: SIMD2<Double>
+    public var width: Measure
+    /// Do teto até a face de baixo.
+    public var drop: Measure
+    public var status: ElectricalPoint.Status
+    public init(id: UUID, start: SIMD2<Double>, end: SIMD2<Double>, width: Measure, drop: Measure, status: ElectricalPoint.Status) {
+        self.id = id
+        self.start = start
+        self.end = end
+        self.width = width
+        self.drop = drop
+        self.status = status
+    }
 }
 
 /// Parede que saiu mais baixa que as outras. O app sugere completar; quem decide é o usuário, que sabe se é meia-parede.
@@ -168,6 +213,8 @@ public struct Opening: Codable, Sendable, Identifiable {
     public var width: Measure
     public var height: Measure
     public var sill: Measure
+    /// Para onde a porta abre. O LiDAR não vê isso: só o usuário informa.
+    public var swing: DoorSwing?
 
     public init(id: UUID, wallID: UUID, kind: Kind, center: Double, width: Measure, height: Measure, sill: Measure) {
         self.id = id
@@ -177,6 +224,17 @@ public struct Opening: Codable, Sendable, Identifiable {
         self.width = width
         self.height = height
         self.sill = sill
+    }
+}
+
+public struct DoorSwing: Codable, Sendable, Equatable {
+    /// A dobradiça fica do lado do início da parede (`Wall.start`).
+    public var hingeAtStart: Bool
+    /// Abre para dentro deste cômodo.
+    public var inward: Bool
+    public init(hingeAtStart: Bool, inward: Bool) {
+        self.hingeAtStart = hingeAtStart
+        self.inward = inward
     }
 }
 

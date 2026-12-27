@@ -150,9 +150,23 @@ extension Room {
         if old.ceilingHeight.origin == .manual { room.ceilingHeight = old.ceilingHeight }
         for i in room.walls.indices { room.walls[i].tapeLength = old.walls.first { $0.id == walls[i].id }?.tapeLength }
         for i in room.walls.indices { room.walls[i].gap?.answer = old.walls.first { $0.id == walls[i].id }?.gap?.answer }
+        for i in room.walls.indices { room.walls[i].thickness = old.walls.first { $0.id == walls[i].id }?.thickness }
+        // A resposta do usuário vale para a viga que continua no mesmo lugar.
+        for i in (room.beams ?? []).indices {
+            let b = room.beams![i], middle = (b.start + b.end) / 2
+            guard let before = old.beams?.first(where: { $0.status != .pending && simd_distance(($0.start + $0.end) / 2, middle) < 0.5 && abs(simd_dot(simd_normalize($0.end - $0.start), simd_normalize(b.end - b.start))) > 0.9 }) else { continue }
+            room.beams![i].status = before.status
+            if before.width.origin == .manual { room.beams![i].width = before.width }
+            if before.drop.origin == .manual { room.beams![i].drop = before.drop }
+        }
         for i in room.openings.indices {
             guard let before = old.openings.first(where: { $0.id == openings[i].id }) else { continue }
             room.openings[i].kind = before.kind
+            room.openings[i].swing = before.swing
+            // A dobradiça é contada do início da parede, que pode ter trocado de lado.
+            if let a = old.walls.first(where: { $0.id == before.wallID }), let b = walls.first(where: { $0.id == openings[i].wallID }), simd_dot(a.direction, b.direction) < 0 {
+                room.openings[i].swing?.hingeAtStart.toggle()
+            }
             for part in [\Opening.width, \.height, \.sill] where before[keyPath: part].origin == .manual { room.openings[i][keyPath: part] = before[keyPath: part] }
         }
         // A parede pode ter crescido ou invertido o sentido: o ponto volta pela posição, e não pela distância ao canto.

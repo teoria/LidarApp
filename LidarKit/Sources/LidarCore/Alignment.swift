@@ -64,6 +64,11 @@ extension Room {
         for i in room.electricalPoints.indices where electricalPoints[i].wallID == nil {
             room.electricalPoints[i].ceilingPosition = t(electricalPoints[i].ceilingPosition)
         }
+        room.beams = beams?.map { b in
+            var b = b
+            (b.start, b.end) = (t(b.start), t(b.end))
+            return b
+        }
         room.floorLevel += t.translation.z
         return room
     }
