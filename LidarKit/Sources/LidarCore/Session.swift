@@ -239,8 +239,17 @@ public struct RecordedSession: FrameSource {
         var room = try await RoomProcessor(parameters: parameters).process(surfaces(), frames: self, name: name, sessionID: manifest.id)
         let located = ElectricalLocator().locate(try marks(), in: room)
         room.electricalPoints = located.points
+        if let warning = try interruption() { room.warnings.append(warning) }
         if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
         return room
+    }
+
+    /// Pausa no meio da gravação, como atender uma ligação. O aparelho volta alguns centímetros fora do lugar.
+    func interruption() throws -> String? {
+        guard manifest.map == nil else { return nil }  // na gravação juntada a pausa é a emenda
+        let times = try poseLines().map(\.timestamp), longest = zip(times.dropFirst(), times).map { $0 - $1 }.max() ?? 0
+        guard longest > 5 else { return nil }
+        return "Interrupção de \(Int(longest)) s no meio da gravação. As paredes podem ter ficado alguns centímetros fora do lugar; escaneie de novo sem sair do app."
     }
 
     public func marks() throws -> [ElectricalMark] { try jsonLines("marks.jsonl") }

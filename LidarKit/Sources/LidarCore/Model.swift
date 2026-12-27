@@ -99,7 +99,7 @@ public struct Room: Codable, Sendable, Identifiable {
     }
 
     private func origin(of walls: [Wall]) -> Origin {
-        walls.allSatisfy { $0.length.origin == .measured } ? .measured : .deduced
+        walls.contains { $0.lengthOrigin == .deduced } ? .deduced : .measured
     }
 }
 
@@ -115,7 +115,7 @@ public struct Wall: Codable, Sendable, Identifiable {
     public var coverage: Double?
     /// Fração vista de frente e de perto, o que a procura de pontos elétricos exige.
     public var electricalCoverage: Double?
-    /// Medida de trena digitada pelo usuário. Serve de gabarito e não altera a geometria.
+    /// Medida de trena digitada pelo usuário. Serve de gabarito, e só move a parede em `adjustedToTape`.
     public var tapeLength: Double?
 
     public init(id: UUID, start: SIMD2<Double>, end: SIMD2<Double>, lengthOrigin: Origin, inOutline: Bool) {
@@ -174,14 +174,14 @@ public func signedArea(_ p: [SIMD2<Double>]) -> Double {
     return sum / 2
 }
 
-/// Comparação das medidas do app com a trena.
+/// Comparação das medidas do app com a trena. Parede já ajustada pela trena não conta: o erro dela seria sempre zero.
 public struct TapeReport: Codable, Sendable, Equatable {
     public var count: Int
     public var meanError: Double
     public var maxError: Double
 
     public init?(_ walls: [Wall]) {
-        let errors = walls.compactMap { w in w.tapeLength.map { abs($0 - w.length.value) } }
+        let errors = walls.filter { $0.lengthOrigin != .manual }.compactMap { w in w.tapeLength.map { abs($0 - w.length.value) } }
         guard !errors.isEmpty else { return nil }
         count = errors.count
         meanError = errors.reduce(0, +) / Double(errors.count)

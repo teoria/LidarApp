@@ -84,3 +84,25 @@ struct NoFrames: FrameSource {
     let r = TapeReport([a, b])!
     #expect(abs(r.meanError - 0.02) < 1e-9 && abs(r.maxError - 0.03) < 1e-9)
 }
+
+@Test func tapeMovesWallAndNeighboursFollow() async throws {
+    var room = try await RoomProcessor().process(SyntheticRoom().scan, frames: NoFrames(), name: "Sala")
+    #expect(throws: TapeFitError.noTape) { try room.adjustedToTape() }
+    let door = room.openings.firstIndex { $0.kind == .door }!, host = room.walls.firstIndex { $0.id == room.openings[door].wallID }!
+    let before = room.walls.map(\.length.value), fromCorner = before[host] - room.openings[door].center
+    room.openings[door].center = 3.2  // perto do fim da parede de 4,20
+    room.walls[host].tapeLength = 4.30
+    let fit = try room.adjustedToTape(), loop = fit.outline
+    #expect(abs(fit.walls[host].length.value - 4.30) < 0.001 && fit.walls[host].lengthOrigin == .manual)
+    #expect(abs(fit.openings[door].center - 3.3) < 0.001 && fromCorner > 0)
+    for i in loop.indices {
+        #expect(simd_distance(loop[i].end, loop[(i + 1) % loop.count].start) < 1e-9)
+        #expect(simd_dot(loop[i].direction, room.outline[i].direction) > 1 - 1e-9)
+    }
+    // Os 10 cm vão para as duas paredes opostas; as perpendiculares não mudam.
+    let others = fit.walls.indices.filter { $0 != host }.map { fit.walls[$0].length.value - before[$0] }
+    #expect(abs(others.reduce(0, +) - 0.10) < 0.002, "\(others)")
+    #expect(TapeReport(fit.walls) == nil)
+    room.walls[host].tapeLength = 42  // vírgula esquecida
+    #expect(throws: TapeFitError.inconsistent) { try room.adjustedToTape() }
+}

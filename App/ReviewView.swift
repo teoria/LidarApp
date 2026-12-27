@@ -86,8 +86,17 @@ struct ReviewView: View {
                         .foregroundStyle(r.meanError <= 0.02 ? .green : .red)
                     LabeledContent("Maior erro", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.maxError * 100))
                 }
+                if room.isClosed, room.walls.contains(where: { $0.inOutline && $0.tapeLength != nil && abs($0.tapeLength! - $0.length.value) > 0.001 }) {
+                    Button("Ajustar a planta pela trena", systemImage: "ruler") {
+                        endEditing()
+                        Task {
+                            try? await Task.sleep(for: .seconds(0.1))
+                            do { room = try room.adjustedToTape() } catch { self.error = error.localizedDescription }
+                        }
+                    }
+                }
             } header: { Text("Paredes, em metros") } footer: {
-                Text("Digite a medida da trena para conferir o app. Ela não altera a planta.")
+                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Medir de novo desfaz.")
             }
 
             Section {

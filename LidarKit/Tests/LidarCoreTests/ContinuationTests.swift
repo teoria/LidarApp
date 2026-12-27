@@ -191,3 +191,15 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     let again = try await RoomProcessor().process(scan, frames: NoFrames(), name: "Sala")
     #expect(again.walls.map(\.id) == room.walls.map(\.id))
 }
+
+@Test func pauseDuringRecordingIsReported() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let session = try await record(SyntheticRoom(), walls: Set(0..<6), in: dir)
+    #expect(try session.interruption() == nil)
+    let file = session.url.appending(path: "poses.jsonl")
+    var lines = try session.poseLines()
+    for i in lines.indices where i > 20 { lines[i].timestamp += 28 }
+    try lines.reduce(into: Data()) { $0 += try JSONEncoder().encode($1) + Data("\n".utf8) }.write(to: file)
+    #expect(try await session.process(name: "Sala").warnings.contains { $0.contains("Interrupção de 28 s") })
+}

@@ -159,7 +159,7 @@ extension RecordedSession {
         var room = try await process(name: old.name)
         room.electricalPoints = []
         room.openings.removeAll { o in !old.openings.contains { $0.id == o.id } }
-        room.warnings += old.warnings.filter { $0.hasPrefix("Emenda") }
+        room.warnings += old.warnings.filter { $0.hasPrefix("Emenda") || ($0.hasPrefix("Interrupção") && manifest.map != nil) }
         return room.keepingEdits(of: old)
     }
 
@@ -182,6 +182,7 @@ extension RecordedSession {
         room.electricalPoints = located.points
         if located.unplaced > 0 { room.warnings.append("\(located.unplaced) ponto(s) elétrico(s) longe de parede e teto, não incluído(s).") }
         if let warning { room.warnings.append(warning) }
+        if let warning = try addition.interruption() ?? interruption() { room.warnings.append(warning) }
         return (merged, room.keepingEdits(of: old))
     }
 
