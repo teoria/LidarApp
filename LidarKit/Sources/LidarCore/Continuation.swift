@@ -56,6 +56,62 @@ extension SurfaceScan {
     }
 }
 
+extension SurfaceScan {
+    /// Altura do piso segundo o RoomPlan.
+    var floor: Double? {
+        let bottoms = surfaces.filter { $0.kind == .wall }.map { Double($0.center.y - $0.height / 2) }
+        return bottoms.isEmpty ? nil : median(bottoms)
+    }
+
+    /// Encaixes possíveis deste scan em outro, dos que mais casam paredes e vãos para os que menos casam.
+    /// Um canto (duas paredes em ângulo) de cada lado basta para propor um encaixe.
+    func placements(in other: SurfaceScan) -> [GravityTransform] {
+        typealias Line = (c: SIMD2<Double>, d: SIMD2<Double>, half: Double)
+        func lines(_ s: SurfaceScan) -> [Line] {
+            s.surfaces.filter { $0.kind == .wall && !$0.isCurved && $0.width > 0.6 }.sorted { $0.width > $1.width }.prefix(14)
+                .map { (plan($0.center), simd_normalize(plan($0.xAxis)), Double($0.width) / 2) }
+        }
+        func cross(_ a: SIMD2<Double>, _ b: SIMD2<Double>) -> Double { a.x * b.y - a.y * b.x }
+        func corner(_ a: Line, _ b: Line) -> SIMD2<Double> { a.c + a.d * (cross(b.c - a.c, b.d) / cross(a.d, b.d)) }
+        let new = lines(self), old = lines(other)
+        let holes = surfaces.filter { $0.kind != .wall }.map { plan($0.center) }, known = other.surfaces.filter { $0.kind != .wall }.map { plan($0.center) }
+        guard let low = floor, let base = other.floor else { return [] }
+
+        func score(_ t: GravityTransform) -> Double {
+            var sum = 0.0
+            for w in new {
+                let c = t(w.c), d = t(w.c + w.d) - c
+                sum += old.map { o in
+                    guard abs(cross(d, o.d)) < 0.05, abs(cross(o.d, c - o.c)) < 0.12 else { return 0 }
+                    let s = simd_dot(c - o.c, o.d)
+                    return max(0, min(o.half, s + w.half) - max(-o.half, s - w.half))
+                }.max() ?? 0
+            }
+            return sum + Double(holes.filter { h in known.contains { simd_distance($0, t(h)) < 0.25 } }.count)
+        }
+        var found: [(t: GravityTransform, score: Double)] = []
+        for i in new.indices { for j in new.indices where j > i && abs(cross(new[i].d, new[j].d)) > 0.5 {
+            let p = corner(new[i], new[j])
+            for k in old.indices { for l in old.indices where l != k && abs(cross(old[k].d, old[l].d)) > 0.5 {
+                let q = corner(old[k], old[l])
+                for side in [1.0, -1] {
+                    let a = new[i].d, b = old[k].d * side, yaw = atan2(cross(a, b), simd_dot(a, b)), turn = GravityTransform(yaw: yaw)
+                    let r = turn(new[j].d)
+                    guard abs(cross(r, old[l].d)) < 0.05 else { continue }
+                    let shift = q - turn(p)
+                    found.append((GravityTransform(yaw: yaw, translation: SIMD3(shift, base - low)), 0))
+                }
+            } }
+        } }
+        for i in found.indices { found[i].score = score(found[i].t) }
+        var best: [GravityTransform] = []
+        for f in found.sorted(by: { $0.score > $1.score }) where best.count < 6 {
+            if !best.contains(where: { simd_distance($0.translation, f.t.translation) < 0.3 && abs(remainder($0.yaw - f.t.yaw, 2 * .pi)) < 0.1 }) { best.append(f.t) }
+        }
+        return best
+    }
+}
+
 extension SurfaceScan.Surface {
     private var direction: SIMD2<Double> { simd_normalize(plan(xAxis)) }
 
@@ -134,7 +190,7 @@ extension RecordedSession {
     /// Origem e primeiro quadro válido. As gravações feitas antes de o app anotar a origem mostram o salto nos próprios quadros.
     func start() throws -> (origin: GravityTransform, frame: Int) {
         if let origin = manifest.origin { return (origin, 0) }
-        var tracker = OriginTracker()
+        var tracker = OriginTracker(toZero: true)
         for (i, line) in try poseLines().prefix(50).enumerated() where line.pose.count == 16 {
             let p = line.pose
             tracker.add(simd_float4x4(columns: (SIMD4(p[0..<4]), SIMD4(p[4..<8]), SIMD4(p[8..<12]), SIMD4(p[12..<16]))), at: line.timestamp)
@@ -154,6 +210,21 @@ extension RecordedSession {
         return Surfel.sample(chunks, cell: 0.10)
     }
 
+    /// Ajusta a posição dada pelo aparelho. Se ela falhar, procura o encaixe só pelas paredes e vãos.
+    private func fit(_ addition: RecordedSession, _ new: [Surfel], onto old: [Surfel], from origin: GravityTransform) throws -> (GravityTransform, String?) {
+        var aligner = ScanAligner()
+        // Em scans reais: com metade em comum o ajuste erra até 1 cm; abaixo de 35%, de 3 a 8 cm, pior que a localização do ARKit.
+        aligner.minOverlap = 0.4
+        do throws(ScanAligner.Failure) { return (try aligner.align(new, to: old, from: origin).transform, nil) } catch {
+            let a = try addition.surfaces(), b = try surfaces()
+            let found = a.placements(in: b).compactMap { try? aligner.align(new, to: old, from: $0) }.max { $0.overlap < $1.overlap }
+            if let found { return (found.transform, nil) }
+            // Mesmo cômodo, mesmo piso. Fora disto a posição está errada, e juntar estragaria o que já estava pronto.
+            if let low = a.floor, let base = b.floor, abs(low + origin.translation.z - base) > 0.12 { throw StoreError.doesNotFit }
+            return (origin, "Emenda entre as gravações não conferida; pode haver alguns centímetros de desvio. \(error.localizedDescription)")
+        }
+    }
+
     /// Mede de novo a partir da mesma gravação, com o que o usuário editou. Vão e ponto que ele apagou não voltam.
     public func remeasured(_ old: Room) async throws -> Room {
         var room = try await process(name: old.name)
@@ -166,16 +237,8 @@ extension RecordedSession {
     /// Junta a este cômodo a gravação que o completa. As duas originais ficam intactas: quem chama apaga depois de salvar.
     public func completed(by addition: RecordedSession, room old: Room) async throws -> (session: RecordedSession, room: Room) {
         // O ARKit já se localizou no mapa antigo. O ajuste tira os centímetros que sobram.
-        let start = try addition.start()
-        var correction = start.origin, warning: String?
-        do {
-            var aligner = ScanAligner()
-            // Em scans reais: com metade em comum o ajuste erra até 1 cm; abaixo de 35%, de 3 a 8 cm, pior que a localização do ARKit.
-            aligner.minOverlap = 0.4
-            correction = try await aligner.align(addition.surfels(from: start.frame), to: surfels(), from: start.origin).transform
-        } catch let error as ScanAligner.Failure {
-            warning = "Emenda entre as gravações não conferida; pode haver alguns centímetros de desvio. \(error.localizedDescription)"
-        }
+        let start = try addition.start(), new = try await addition.surfels(from: start.frame), old3D = try await surfels()
+        let (correction, warning) = try fit(addition, new, onto: old3D, from: start.origin)
         let merged = try write(addition, from: start.frame, moved: correction, keeping: Set(old.openings.map(\.id)))
         var room = try await RoomProcessor().process(merged.surfaces(), frames: merged, name: old.name, sessionID: merged.manifest.id)
         let known = Set(try marks().map(\.id)), located = ElectricalLocator().locate(try merged.marks().filter { !known.contains($0.id) }, in: room)

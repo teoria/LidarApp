@@ -42,11 +42,13 @@ public enum StoreError: LocalizedError, Equatable {
     case newerFormat(found: Int, supported: Int)
     case corruptFrame(Int)
     case missingSurfaces
+    case doesNotFit
     public var errorDescription: String? {
         switch self {
         case .newerFormat(let found, let supported):
             "Arquivo no formato \(found), mais novo que o \(supported) aceito por esta versão. Atualize o app."
         case .corruptFrame(let i): "O quadro \(i) da gravação está danificado."
+        case .doesNotFit: "Não achei onde esta gravação encaixa no cômodo, e o que estava pronto ficou como estava. Grave de novo começando por um canto já escaneado, com duas paredes e o piso."
         case .missingSurfaces: "A gravação terminou antes de o app reconhecer alguma parede."
         }
     }

@@ -132,6 +132,11 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     tracker.add(pose(0.047, -0.005, 0.018, -37.7), at: 911.07)
     #expect(tracker.jumps == 1 && tracker.shift.yaw == 0)
     #expect(simd_distance(tracker.shift.translation, SIMD3(2.163, 0.854, 0.742)) < 1e-3)
+    // A posição nova nem sempre é zero.
+    var far = OriginTracker()
+    far.add(pose(2.4, 0.2, -3.0, 10), at: 1)
+    far.add(pose(1.36, -0.03, -1.15, 10.4), at: 1 + 1.0 / 60)
+    #expect(far.jumps == 1 && far.shift.yaw == 0)
     // Andar rápido não é salto.
     var walk = OriginTracker()
     for i in 0..<60 { walk.add(pose(Float(i) * 0.03 - 0.9, 0, 0, Double(i)), at: Double(i) / 60) }
@@ -202,4 +207,20 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     for i in lines.indices where i > 20 { lines[i].timestamp += 28 }
     try lines.reduce(into: Data()) { $0 += try JSONEncoder().encode($1) + Data("\n".utf8) }.write(to: file)
     #expect(try await session.process(name: "Sala").warnings.contains { $0.contains("Interrupção de 28 s") })
+}
+
+/// A posição do aparelho falhou por completo: outro lugar, outra altura e outro giro. As paredes bastam.
+@Test func continuationFitsByWallsWhenOriginIsWrong() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var s = SyntheticRoom()
+    s.noise = 0.005
+    s.positions = [SIMD2(1.3, 1.0)]
+    let first = try await record(s, walls: [0, 1, 5], in: dir), old = try await first.process(name: "Sala")
+    s.positions = [SIMD2(3.2, 0.9), SIMD2(1.3, 2.5)]
+    let away = GravityTransform(yaw: 1.1, translation: SIMD3(-3.1, 1.7, 0.4))
+    let second = try await record(s, walls: [0, 1, 2, 3, 4], moved: away.world, in: dir)
+    let (_, room) = try await first.completed(by: second, room: old)
+    #expect(room.isClosed && room.walls.count == 6, "\(room.warnings)")
+    #expect(abs((room.area?.value ?? 0) - 11.72) < 0.15 && !room.warnings.contains { $0.contains("Emenda") })
 }

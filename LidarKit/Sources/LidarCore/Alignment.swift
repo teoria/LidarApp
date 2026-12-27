@@ -27,24 +27,26 @@ public struct GravityTransform: Codable, Sendable, Equatable {
     }
 }
 
-/// Percebe quando a origem das coordenadas muda no meio do caminho. Ao assumir a sessão, o RoomPlan volta a posição
-/// do aparelho para zero e mantém a direção; sem isto, o scan novo não encaixa no antigo.
+/// Percebe quando a origem das coordenadas muda no meio do caminho. Ao assumir a sessão, o RoomPlan troca a posição
+/// do aparelho e mantém a direção; sem isto, o scan novo não encaixa no antigo. A posição nova nem sempre é zero.
 public struct OriginTracker: Sendable {
     /// Leva as coordenadas atuais para as do começo.
     public private(set) var shift = GravityTransform()
     public private(set) var jumps = 0
     private var last: (pose: simd_float4x4, time: Double)?
-    public init() {}
+    private let toZero: Bool
+    /// `toZero`: só conta o salto que cai perto do zero. Serve a quadros esparsos, em que um passo largo parece salto.
+    public init(toZero: Bool = false) { self.toZero = toZero }
 
     public mutating func add(_ pose: simd_float4x4, at time: Double) {
         defer { last = (pose, time) }
         guard let last, time > last.time, time - last.time < 1 else { return }
-        let old = last.pose.columns.3, new = pose.columns.3, moved = Double(simd_distance(old, new))
-        // Mais longe do que alguém anda nesse tempo, e chegando perto do zero.
-        guard moved > 0.08 + 2 * (time - last.time), simd_length(SIMD3(new.x, new.y, new.z)) < 0.3 else { return }
+        let old = last.pose.columns.3, new = pose.columns.3, moved = Double(simd_distance(old, new)), elapsed = time - last.time
+        guard moved > 0.08 + 2 * elapsed else { return }  // mais longe do que alguém anda nesse tempo
+        guard !toZero || simd_length(SIMD3(new.x, new.y, new.z)) < 0.3 else { return }
         let m = last.pose * pose.inverse
         var yaw = Double(atan2(-m.columns.0.z, m.columns.0.x))
-        if abs(yaw) < .pi / 7 { yaw = 0 }  // é a mão girando entre um quadro e outro
+        if abs(yaw) < 0.03 + 2.1 * elapsed { yaw = 0 }  // é a mão girando entre um quadro e outro
         let turn = GravityTransform(yaw: yaw), p = SIMD3(Double(new.x), -Double(new.z), Double(new.y))
         shift = shift.after(GravityTransform(yaw: yaw, translation: SIMD3(Double(old.x), -Double(old.z), Double(old.y)) - turn(p)))
         jumps += 1
