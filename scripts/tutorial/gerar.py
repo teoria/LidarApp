@@ -17,7 +17,7 @@ LINE = "#D5DAE1"
 
 # (cena, título, frases da narração)
 SCENES = [
-    ("abertura", "Do cômodo à planta", ["Esta planta foi feita com o iPhone.", "Veja como fazer a sua, e como corrigir quando algo não sai bem."]),
+    ("abertura", "Do cômodo à planta", ["Com o iPhone, um cômodo vira planta.", "Veja como fazer a sua, e como corrigir quando algo não sai bem."]),
     ("projeto", "1. Prepare", ["Crie um projeto e toque em Escanear cômodo.", "Antes de começar, acenda as luzes, abra as cortinas e confira a bateria."]),
     ("caminho", "2. Dê a volta devagar", ["Ande devagar, a um metro das paredes, com o iPhone virado para elas.", "Pare um instante em cada canto, com as duas paredes na imagem.", "As linhas brancas são só um esboço. A medida vem depois."]),
     ("angulo", "3. Teto e piso, junto com a parede", ["Para o teto, aponte para cima junto com um trecho de parede.", "Faça o mesmo com o piso.", "Só com o teto na imagem, o iPhone se perde."]),

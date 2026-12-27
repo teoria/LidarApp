@@ -22,6 +22,7 @@ Escolhas feitas durante a construção, sem o usuário por perto. Cada uma diz o
 | Páginas em HTML pronto, sem JavaScript | React, Vue | A planta é SVG e as ações são formulários. A política de segurança proíbe qualquer script | A API já existe para um site mais rico |
 | Um arquivo de tabela de rotas com acesso obrigatório | Conferir em cada função | Rota sem declarar quem pode usar impede o servidor de subir | Não recomendo |
 | Limites de tentativa na memória | Guardar no banco, Redis | Um processo só. Reiniciar zera as contagens | Trocar a classe `Limitador` |
+| O desenho pronto fica na memória até o projeto mudar, com no máximo 20 desenhos novos por minuto por conta | Redesenhar a cada visita | O maior projeto leva 0,6 s para desenhar, e recarregar a página sem parar travaria o site para todos | `vistaPronta`, em `vista.js` |
 | Exportação feita na hora, dentro do pedido | Fila de trabalhos | O projeto do tamanho máximo leva cerca de 2 segundos no Mac. Nesse tempo o servidor não atende outros | Levar para `worker_threads` se houver espera |
 
 ## Contas e segurança

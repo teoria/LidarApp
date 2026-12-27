@@ -330,7 +330,7 @@ Para o vídeo aparecer na ajuda, salve o arquivo como `App/tutorial.mp4` e compi
 
 | Tempo | O que mostrar | Narração |
 |---|---|---|
-| **1.** 0:00 a 0:10 | A planta pronta no app. Corta para o cômodo de verdade. | “Esta planta foi feita com o iPhone. Veja como fazer a sua.” |
+| **1.** 0:00 a 0:10 | A planta pronta no app. Corta para o cômodo de verdade. | “Com o iPhone, um cômodo vira planta. Veja como fazer a sua.” |
 | **2.** 0:10 a 0:25 | Tela Projetos, Novo projeto, Escanear cômodo, a lista Antes de começar. | “Crie um projeto. Toque em Escanear cômodo. Antes de começar, acenda as luzes e abra as cortinas.” |
 | **3.** 0:25 a 0:50 | Pessoa andando de lado, a 1 metro da parede. Ao lado, o desenho do caminho. | “Ande devagar, a um metro das paredes. Mostre bem cada canto. As linhas brancas são só um esboço. A medida vem depois.” |
 | **4.** 0:50 a 1:05 | O iPhone inclina para o teto e para o piso, com a parede na imagem. | “Para o teto, aponte para cima junto com a parede. Faça o mesmo com o piso.” |

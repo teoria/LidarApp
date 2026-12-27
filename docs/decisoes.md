@@ -18,6 +18,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | Cada passagem do sensor por uma parede é guardada em separado. Quatro segundos sem ver a parede começam outra | Somar tudo, como antes | Somadas, duas passagens deslocadas viravam uma parede no lugar errado | `visitGap` em `ProcessingParameters` |
 | A posição final é a mediana das passagens, com peso igual | Ficar com a mais nova, ou com a de mais pontos | Ficar parado diante de uma parede não a torna mais certa | `WallFitter.fit` |
 | As paredes revistas corrigem o caminho do iPhone, em intervalos de 2 segundos | Só avisar | Numa gravação sua, o erro mediano em trechos que não entraram na conta caiu de 2,0 para 1,1 cm | `correctsDrift = false` |
+| As tomadas marcadas e as fotos das paredes recebem a mesma correção | Corrigir só as paredes | Senão, a tomada ficaria fora do lugar na parede corrigida. Vale para marcações feitas a partir desta versão | `DriftCorrection.apply` |
 | Correção acima de 25 cm é descartada | Aplicar sempre | Diferença desse tamanho é mapa quebrado, e corrigir pioraria | `RoomProcessor.drift` |
 | Acima de 4 cm entre passagens, o app diz em quais paredes | Mostrar sempre | Abaixo disso é o erro comum do sensor | `moved`, em `RoomProcessor` |
 | O app pede para voltar ao começo quando você finaliza a mais de 2 m dele | Impedir de finalizar | Rever as primeiras paredes é o que permite a correção. Às vezes não dá para voltar, então é só um pedido | `isFarFromStart`, em `ScanController` |
@@ -39,6 +40,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 |---|---|---|---|
 | 15 cm para fora da face medida, marcada como deduzida | Só a linha da face | Foi o seu pedido. O sensor não vê espessura, então ela não pode parecer medida | Campo "Espessura" na revisão |
 | Entre dois cômodos encaixados, vale a distância entre as faces | 15 cm também ali | Dois cômodos medidos dizem a espessura real | Digitar a espessura |
+| O vizinho precisa cobrir 80% da parede para a espessura dela contar como medida | Bastar um pedaço | Medir um metro não diz a espessura dos outros três. Na planta do andar, o pedaço coberto usa a distância medida | `wallBodies` |
 
 ## Vigas
 
@@ -47,6 +49,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | Procurar no LiDAR faixas planas de 8 a 85 cm abaixo do teto | Só marcação à mão | O RoomPlan não entrega viga | `BeamFinder` |
 | Faixa com até 25 cm de largura e de altura, colada na parede, é moldura | Tratar como viga | O seu teto tem moldura de uns 15 cm, que apareceria como viga em toda parede | `hugging`, em `BeamFinder` |
 | Mais larga que 80 cm é teto rebaixado, e vira aviso | Viga larga | Rebaixo de gesso é comum em corredor e banheiro | `wide > 0.8` |
+| Vigas que se cruzam são separadas em faixas retas. O que não vira faixa gera aviso | Descartar | Um erro calado sairia na planta | `BeamFinder.strips` |
 | Toda viga achada espera confirmação | Aceitar direto | Armário alto e luminária enganam o sensor | `beamsAreConfirmed` |
 | Dá para acrescentar uma viga à mão | Nenhuma | O sensor pode não ver uma viga escura ou alta | "Acrescentar viga" |
 
@@ -57,6 +60,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | A borda vem do ponto em que a parede cheia dá lugar ao vão, até 12 cm de onde o RoomPlan disse | Só o RoomPlan | O RoomPlan arredonda vãos | `WallGrid.edge` |
 | Sem contraste claro, vale o RoomPlan, com asterisco | Medir assim mesmo | Porta fechada na mesma face da parede não tem borda visível | A mesma função |
 | Passagem que só o LiDAR viu entra como vão, com aviso | Ignorar | Vão sem porta é o que o RoomPlan mais esquece | `WallGrid.passages` |
+| Vão que você apagou não volta ao medir de novo, e vão ou viga que você editou não some | Refazer tudo | A resposta de quem está no local vale mais que o sensor | `keepingEdits` |
 | O sentido de abertura é informado por você | Adivinhar | O sensor não vê a dobradiça | "Abre", na revisão |
 
 ## Ajuda, vídeo e refazer
