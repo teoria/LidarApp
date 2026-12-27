@@ -338,3 +338,24 @@ private func area(_ path: CGPath) -> Double {
     for try await f in s.frames() { cells.add(f) }
     #expect(once > 200 && cells.count == once)
 }
+
+@Test func wallCornersHaveNoSeam() async throws {
+    let s = SyntheticRoom()
+    let base = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    for degrees in stride(from: 0.0, to: 90, by: 3.7) {
+        var room = base
+        room.openings = []
+        let a = degrees * .pi / 180
+        func turn(_ p: SIMD2<Double>) -> SIMD2<Double> { SIMD2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)) + SIMD2(1.2345, -3.21) }
+        for i in room.walls.indices { room.walls[i].start = turn(room.walls[i].start); room.walls[i].end = turn(room.walls[i].end) }
+        var length = 0.0, start = CGPoint.zero, last = CGPoint.zero
+        wallMass([room], wallBodies([room])).applyWithBlock { e in
+            let p = e.pointee.type == .closeSubpath ? start : e.pointee.points[0]
+            if e.pointee.type == .moveToPoint { start = p } else { length += hypot(p.x - last.x, p.y - last.y) / 1000 }
+            last = p
+        }
+        // Cantos retos: a face de fora tem 8 espessuras a mais que a de dentro. Um risco somaria 42 cm.
+        let inside = room.walls.map(\.length.value).reduce(0, +)
+        #expect(abs(length - (2 * inside + 8 * 0.15)) < 0.05, "\(degrees)° \(length) \(inside)")
+    }
+}

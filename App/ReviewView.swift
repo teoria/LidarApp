@@ -27,6 +27,9 @@ struct ReviewView: View {
                     ForEach(room.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
                 }
             }
+            Section {
+                NavigationLink { HelpView(topic: .refazer) } label: { Label("Algo não ficou bom? Veja como refazer", systemImage: "questionmark.circle") }
+            }
             if room.walls.contains(where: { $0.gap != nil }) { suggestions }
             Section {
                 TextField("Nome", text: edit(\.name))

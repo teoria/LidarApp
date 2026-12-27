@@ -230,6 +230,14 @@ func wallMass(_ rooms: [Room], _ bodies: [[WallBody]]) -> CGPath {
     }
     var mass: CGPath = CGMutablePath()
     for body in bodies.joined() where body.footprint.count > 2 { mass = mass.union(shape(body.footprint)) }
+    // A união do sistema às vezes deixa um risco na esquadria, onde as duas paredes só se tocam. Um losango de 0,2 mm o cobre.
+    for body in bodies.joined() where body.footprint.count > 3 {
+        let f = body.footprint
+        for (p, q) in [(f[0], f[f.count - 1]), (f[1], f[2])] where simd_distance(p, q) > 1e-6 {
+            let side = SIMD2(p.y - q.y, q.x - p.x) / simd_distance(p, q) * 0.0001, middle = (p + q) / 2
+            mass = mass.union(shape([p, middle + side, q, middle - side]))
+        }
+    }
     for (room, own) in zip(rooms, bodies) {
         for (w, body) in zip(room.walls, own) where !body.footprint.isEmpty {
             for (_, a, b) in room.holes(in: w) {
