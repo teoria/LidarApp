@@ -71,16 +71,17 @@ extension Project {
     }
 
     /// Põe `new`, escaneado nas coordenadas de `near`, na planta. Se os dois são de andares diferentes, mede a altura entre eles.
-    public mutating func link(_ new: Room.ID, near: Room.ID) {
+    /// `origin` leva as coordenadas da gravação nova para as de `near`.
+    public mutating func link(_ new: Room.ID, near: Room.ID, origin: GravityTransform = .init()) {
         guard new != near, var old = room(near), var added = room(new) else { return }
         if old.placement == nil {
             old.placement = freeSpot(for: old)
             upsert(old)
         }
-        added.placement = old.placement
+        added.placement = old.placement?.after(origin)
         upsert(added)
         guard let a = floors.firstIndex(where: { $0.rooms.contains { $0.id == near } }), let b = floors.firstIndex(where: { $0.rooms.contains { $0.id == new } }), a != b else { return }
-        let rise = added.floorLevel - old.floorLevel
+        let rise = added.floorLevel + origin.translation.z - old.floorLevel
         // A altura digitada pelo usuário vale mais que a medida.
         if b != 0, floors[b].level?.origin != .manual { floors[b].level = Measure(levels[a].value + rise, .measured) }
         else if b == 0, floors[a].level?.origin != .manual { floors[a].level = Measure(-rise, .measured) }

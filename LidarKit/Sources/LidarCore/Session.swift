@@ -26,6 +26,10 @@ public struct SessionManifest: Codable, Sendable {
     public var near: Room.ID?
     /// Andar em que o cômodo entra. Vazio nas gravações antigas, que são do primeiro.
     public var floor: Floor.ID?
+    /// Leva as coordenadas desta gravação para as do cômodo de onde ela partiu.
+    public var origin: GravityTransform?
+    /// Leva as coordenadas do mapa salvo para as desta gravação. Só difere depois de juntar duas.
+    public var map: GravityTransform?
     public init(device: String, systemVersion: String, appVersion: String, policy: RecordingPolicy = .init()) {
         self.device = device
         self.systemVersion = systemVersion
@@ -117,6 +121,13 @@ public actor SessionRecorder {
         poses = try open("poses.jsonl")
         events = try open("events.jsonl")
         marks = try open("marks.jsonl")
+    }
+
+    /// Registra onde fica a origem desta gravação.
+    public func setOrigin(_ origin: GravityTransform) throws {
+        var manifest = manifest
+        manifest.origin = origin
+        try JSON.encoder.encode(manifest).write(to: url.appending(path: "manifest.json"), options: .atomic)
     }
 
     public func record(_ frame: Frame) throws {

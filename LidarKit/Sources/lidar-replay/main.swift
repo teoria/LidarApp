@@ -4,6 +4,7 @@ import LidarCore
 // Replay offline: processa sessões gravadas no Mac e escreve as métricas em JSON.
 let usage = """
 uso: lidar-replay <pasta.lidarsession> [--pdf planta.pdf] [--eletrica pontos.pdf] [--dxf planta.dxf] [--elevacoes paredes.pdf] [--escala-sensor 1.0]
+                  [--continuar <outra.lidarsession>]
      lidar-replay --suite <pasta com sessões> --saida metricas.json [--base linha-de-base.json]
      lidar-replay --sintetico <pasta de destino>
 A suíte sai com código 1 quando alguma métrica reprova.
@@ -23,6 +24,11 @@ func value(_ flag: String) -> String? {
 func run(_ url: URL, _ parameters: ProcessingParameters) async throws -> (Room, EnvironmentMetrics) {
     let session = try RecordedSession(url: url), start = ContinuousClock.now
     var room = try await session.process(name: "Replay", parameters: parameters)
+    if let more = value("--continuar") {
+        let done = try await session.completed(by: RecordedSession(url: URL(filePath: more)), room: room)
+        try FileManager.default.removeItem(at: done.session.url)  // aqui só interessa o resultado
+        room = done.room
+    }
     let seconds = (ContinuousClock.now - start) / .seconds(1), reference = try session.reference()
     let metrics = EnvironmentMetrics(room: room, reference: reference, seconds: seconds)
     reference?.applyTape(to: &room)

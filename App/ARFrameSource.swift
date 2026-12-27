@@ -55,6 +55,27 @@ final class ARFrameSource: FrameSource, @unchecked Sendable {  // o estado mutá
     }
 }
 
+/// Acompanha a posição quadro a quadro, fora da fila principal, que trava enquanto o RoomPlan inicia.
+final class OriginWatch: @unchecked Sendable {  // o estado mutável só é tocado em `queue`
+    private let queue = DispatchQueue(label: "origem", qos: .userInteractive)
+    private let timer: DispatchSourceTimer
+    private var state = OriginTracker()
+
+    init(_ session: ARSession) {
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 120)
+        timer.setEventHandler { [weak self] in
+            guard let self, let frame = session.currentFrame else { return }
+            state.add(frame.camera.transform, at: frame.timestamp)
+        }
+        timer.resume()
+    }
+    deinit { timer.cancel() }
+
+    var tracker: OriginTracker { queue.sync { state } }
+    func stop() { timer.cancel() }
+}
+
 extension Frame {
     init(_ f: ARFrame) {
         let tracking: Tracking = switch f.camera.trackingState {

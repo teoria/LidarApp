@@ -77,6 +77,13 @@ final class Library {
 
     /// Processa a gravação e guarda o cômodo. Serve ao fim do scan, à continuação e à recuperação.
     func process(_ session: RecordedSession, name: String, in projectID: UUID) async throws -> Room {
+        // Se a tela apagar no meio, o sistema suspende o app e o cômodo não é salvo.
+        let app = UIApplication.shared, background = app.beginBackgroundTask()
+        app.isIdleTimerDisabled = true
+        defer {
+            app.isIdleTimerDisabled = false
+            app.endBackgroundTask(background)
+        }
         // Gravação que completa um cômodo: junta com a dele, em vez de criar outro.
         if let old = session.manifest.continues.flatMap({ project(projectID)?.room($0) }),
            let base = old.sessionID.flatMap({ try? RecordedSession(url: store.sessionURL(projectID, $0)) }) {
@@ -92,7 +99,7 @@ final class Library {
         }.value
         upsert(room, in: projectID, floor: session.manifest.floor)
         // Escaneado a partir de outro cômodo: já se sabe onde ele fica.
-        if let near = session.manifest.near { update(projectID) { $0.link(room.id, near: near) } }
+        if let near = session.manifest.near { update(projectID) { $0.link(room.id, near: near, origin: session.manifest.origin ?? .init()) } }
         return try await finish(session, project(projectID)?.room(room.id) ?? room, in: projectID)
     }
 

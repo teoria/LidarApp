@@ -36,12 +36,17 @@ public struct ProjectStore: Sendable {
     public func delete(_ id: UUID) throws { try FileManager.default.removeItem(at: url(id)) }
 
     /// Sessões gravadas que não viraram cômodo, por queda do app ou erro no processamento.
+    /// Junção que não chegou ao projeto, com as duas gravações originais ainda no disco: não traz nada de novo.
+    private func isLeftover(_ session: RecordedSession, among files: [URL]) -> Bool {
+        files.contains { FileManager.default.fileExists(atPath: session.url.appending(path: "roomplan-\($0.deletingPathExtension().lastPathComponent).json").path) }
+    }
+
     public func recoverableSessions(_ project: Project) -> [RecordedSession] {
         let used = Set(project.floors.flatMap(\.rooms).compactMap(\.sessionID))
         let files = (try? FileManager.default.contentsOfDirectory(at: sessionsURL(project.id), includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension == "lidarsession" }
             .compactMap { try? RecordedSession(url: $0) }
-            .filter { !used.contains($0.manifest.id) && (try? $0.surfaces()) != nil }
+            .filter { !used.contains($0.manifest.id) && (try? $0.surfaces()) != nil && !isLeftover($0, among: files) }
             .sorted { $0.manifest.createdAt > $1.manifest.createdAt }
     }
 }

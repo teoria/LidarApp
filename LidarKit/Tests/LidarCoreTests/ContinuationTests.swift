@@ -116,3 +116,52 @@ private func record(_ s: SyntheticRoom, walls: Set<Int>, moved m: simd_float4x4 
     let pdf = try PDFDocument(data: FloorPlanPDF.renderElevations(project: Project(name: "T"), room: room, preview: true))
     #expect(pdf?.page(at: 0)?.string?.contains("moldura 0,15") == true)
 }
+
+/// Posições de uma gravação real no iPhone: o RoomPlan zerou a origem entre o primeiro quadro e o segundo.
+@Test func originJumpIsMeasured() {
+    func pose(_ x: Float, _ y: Float, _ z: Float, _ yaw: Double) -> simd_float4x4 {
+        var m = GravityTransform(yaw: yaw * .pi / 180).world
+        m.columns.3 = SIMD4(x, y, z, 1)
+        return m
+    }
+    var tracker = OriginTracker()
+    tracker.add(pose(2.15, 0.735, -0.85, -15), at: 910.47)
+    tracker.add(pose(2.192, 0.735, -0.85, -19.5), at: 910.67)
+    #expect(tracker.jumps == 0)
+    tracker.add(pose(0.029, -0.007, 0.004, -29.6), at: 910.87)
+    tracker.add(pose(0.047, -0.005, 0.018, -37.7), at: 911.07)
+    #expect(tracker.jumps == 1 && tracker.shift.yaw == 0)
+    #expect(simd_distance(tracker.shift.translation, SIMD3(2.163, 0.854, 0.742)) < 1e-3)
+    // Andar rápido não é salto.
+    var walk = OriginTracker()
+    for i in 0..<60 { walk.add(pose(Float(i) * 0.03 - 0.9, 0, 0, Double(i)), at: Double(i) / 60) }
+    #expect(walk.jumps == 0)
+}
+
+@Test func continuationSurvivesOriginReset() async throws {
+    let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var s = SyntheticRoom()
+    s.noise = 0.005
+    s.positions = [SIMD2(1.3, 1.0)]
+    let first = try await record(s, walls: [0, 1, 5], in: dir), old = try await first.process(name: "Sala")
+    s.positions = [SIMD2(3.2, 0.9), SIMD2(1.3, 2.5)]
+    // O scan novo está 2,3 m fora; a origem anotada erra 4 cm, e o ajuste tira o resto.
+    let away = GravityTransform(translation: SIMD3(2.16, 0.85, 0.74)), back = GravityTransform(translation: -away.translation + SIMD3(0.03, 0.02, 0.01))
+    let second = try await record(s, walls: [1, 2, 3, 4], moved: away.world, in: dir)
+    var manifest = second.manifest
+    manifest.origin = back
+    try JSON.encoder.encode(manifest).write(to: second.url.appending(path: "manifest.json"))
+    let (session, room) = try await first.completed(by: RecordedSession(url: second.url), room: old)
+    #expect(room.isClosed && room.walls.count == 6, "\(room.warnings)")
+    #expect(abs((room.area?.value ?? 0) - 11.72) < 0.15)
+    // O mapa que ficou é o do scan novo.
+    #expect(simd_distance(session.manifest.map!.translation, -away.translation) < 0.02)
+
+    // Sem o projeto atualizado, só as originais aparecem para recuperar.
+    let store = ProjectStore(root: dir), project = Project(name: "T"), folder = store.sessionsURL(project.id)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for x in [first, second, session] { try FileManager.default.copyItem(at: x.url, to: folder.appending(path: x.url.lastPathComponent)) }
+    try Data("{}".utf8).write(to: folder.appending(path: "\(session.url.lastPathComponent)/roomplan-\(second.manifest.id.uuidString).json"))
+    #expect(Set(store.recoverableSessions(project).map(\.manifest.id)) == [first.manifest.id, second.manifest.id])
+}

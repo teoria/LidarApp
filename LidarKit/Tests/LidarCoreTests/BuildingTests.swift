@@ -60,6 +60,17 @@ func sampleBuilding() -> Project {
     #expect(project.levelWarnings.count == 1)
     project.link(project.floors[1].rooms[0].id, near: project.floors[0].rooms[0].id)
     #expect(project.levels[1] == Measure(4.2, .manual))
+    // Mesmo com a origem zerada no meio da escada, o cômodo cai no lugar certo.
+    var moved = project, suite = moved.floors[1].rooms[0]
+    let origin = GravityTransform(yaw: 0.4, translation: SIMD3(3, 1, 2)), expected = suite.placed!
+    let c = GravityTransform(yaw: -0.4), back = GravityTransform(yaw: -0.4, translation: -c.rotate(origin.translation))
+    suite = suite.transformed(by: back)
+    suite.placement = nil
+    moved.floors[1].rooms[0] = suite
+    moved.floors[1].level = nil
+    moved.link(suite.id, near: moved.floors[0].rooms[0].id, origin: origin)
+    #expect(simd_distance(moved.floors[1].placedRooms[0].walls[1].end, expected.walls[1].end) < 1e-9)
+    #expect(abs(moved.levels[1].value - 2.9) < 1e-9)
     project.floors[1].level = nil
     #expect(abs(project.levels[1].value - 2.85) < 1e-9 && project.levels[1].origin == .deduced)
 }

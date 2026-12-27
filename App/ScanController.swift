@@ -32,8 +32,11 @@ final class ScanController: NSObject {
     @ObservationIgnored private(set) var seen = SeenCells()
     var showsSeen = false
     @ObservationIgnored private var known = SurfaceScan(surfaces: [])
-    /// Posição da câmera logo antes de o RoomPlan assumir a sessão.
-    @ObservationIgnored private var located: SIMD3<Float>?
+    /// Leva as coordenadas em que o aparelho se localizou para as do cômodo de partida. Vazio num scan solto.
+    @ObservationIgnored private var located: GravityTransform?
+    /// Leva as coordenadas deste scan para as do cômodo de partida.
+    @ObservationIgnored private var origin = GravityTransform()
+    @ObservationIgnored private var watch: OriginWatch?
     @ObservationIgnored private let policy = RecordingPolicy()
     @ObservationIgnored private var recorder: SessionRecorder?
     @ObservationIgnored private var source: ARFrameSource?
@@ -84,6 +87,7 @@ final class ScanController: NSObject {
             view.captureSession.delegate = self
             var configuration = RoomCaptureSession.Configuration()
             configuration.isCoachingEnabled = false  // os avisos deste app já fazem esse papel, em português
+            if located != nil { watch = OriginWatch(arSession) }  // antes de o RoomPlan assumir
             view.captureSession.run(configuration: configuration)
             UIApplication.shared.isIdleTimerDisabled = true
             phase = .scanning
@@ -111,7 +115,7 @@ final class ScanController: NSObject {
             try await Task.sleep(for: .seconds(0.2))
             // O primeiro segundo pode vir como normal antes de a relocalização começar.
             if Date().timeIntervalSince(start) > 1, let camera = arSession.currentFrame?.camera, case .normal = camera.trackingState {
-                located = SIMD3(camera.transform.columns.3.x, camera.transform.columns.3.y, camera.transform.columns.3.z)
+                located = session.manifest.map ?? GravityTransform()
                 hint = nil
                 return true
             }
@@ -125,8 +129,7 @@ final class ScanController: NSObject {
     private(set) var canBegin = false
     /// Chegou ao cômodo novo.
     func begin() {
-        guard phase == .walking, canBegin, let p = arSession.currentFrame?.camera.transform.columns.3 else { return }
-        located = SIMD3(p.x, p.y, p.z)
+        guard phase == .walking, canBegin else { return }
         phase = .starting
     }
 
@@ -156,6 +159,7 @@ final class ScanController: NSObject {
         let recorder = recorder
         Task {
             await stopRecording()
+            UIApplication.shared.isIdleTimerDisabled = false
             await recorder?.event("abandonado")
             try? await recorder?.close()
         }
@@ -179,7 +183,8 @@ final class ScanController: NSObject {
 
     /// O RoomPlan escolhe a configuração do ARKit. Pede profundidade e malha se elas não vierem.
     private func startRecording() async {
-        guard let recorder, recording == nil else { return }
+        guard let recorder, recording == nil, !starting else { return }
+        starting = true
         if let current = arSession.configuration as? ARWorldTrackingConfiguration {
             let hadDepth = current.frameSemantics.contains(.sceneDepth), hadMesh = !current.sceneReconstruction.isEmpty
             await recorder.event("configuracao", "RoomPlan: profundidade=\(hadDepth) malha=\(hadMesh)")
@@ -191,18 +196,15 @@ final class ScanController: NSObject {
                 arSession.run(wanted)  // sem opções de reinício: mantém o rastreamento e as âncoras
             }
         } else { await recorder.event("configuracao", arSession.configuration.map { "\(type(of: $0))" } ?? "vazia") }
-        if let located, let now = arSession.currentFrame?.camera.transform.columns.3 {
-            let jump = simd_distance(located, SIMD3(now.x, now.y, now.z))
-            await recorder.event("origem", "salto=\(jump)")
-            // Se o RoomPlan zerasse a origem, as duas gravações não se encaixariam.
-            if jump > 1.5 {
-                view.captureSession.delegate = nil
-                view.captureSession.stop()
-                UIApplication.shared.isIdleTimerDisabled = false
-                try? await recorder.close()
-                phase = .failed("O aparelho perdeu a posição em relação ao primeiro scan. Tente de novo. O que já estava pronto não foi alterado.")
-                return
-            }
+        if let located, let watch {
+            // O RoomPlan zera a posição logo depois de avisar que começou. Só grava depois disso, para não misturar coordenadas.
+            for _ in 0..<20 where watch.tracker.jumps == 0 { try? await Task.sleep(for: .seconds(0.1)) }
+            guard phase == .scanning else { return }
+            let tracker = watch.tracker
+            jumps = tracker.jumps
+            origin = located.after(tracker.shift)
+            await recorder.event("origem", "saltos=\(tracker.jumps) \(origin)")
+            do { try await recorder.setOrigin(origin) } catch { return recordingFailed(error) }
         }
 
         let source = ARFrameSource(session: arSession, framesPerSecond: policy.framesPerSecond)
@@ -224,8 +226,28 @@ final class ScanController: NSObject {
                 self.depthMissing = seconds >= 5 && source.counters.withDepth == 0
                 self.updateTracking()
                 if seconds % 15 == 0 { await self.saveMesh(all: false) }
+                if let watch = self.watch, watch.tracker.jumps != self.jumps {
+                    self.lostOrigin()
+                    return
+                }
                 if let frame = self.arSession.currentFrame.map(Frame.init) { self.seen.add(frame) }
             }
+        }
+    }
+
+    @ObservationIgnored private var starting = false
+    @ObservationIgnored private var jumps = 0
+
+    /// A origem mudou com a gravação em curso: o começo e o fim dela não encaixariam.
+    private func lostOrigin() {
+        view.captureSession.delegate = nil
+        view.captureSession.stop()
+        phase = .failed("O aparelho perdeu a posição no meio do scan. Tente de novo. O que já estava pronto não foi alterado.")
+        Task {
+            await recorder?.event("origem", "salto durante a gravação")
+            await stopRecording()
+            UIApplication.shared.isIdleTimerDisabled = false
+            try? await recorder?.close()
         }
     }
 
@@ -237,7 +259,7 @@ final class ScanController: NSObject {
     }
 
     private func stopRecording() async {
-        UIApplication.shared.isIdleTimerDisabled = false
+        watch?.stop()
         housekeeping?.cancel()
         source?.stop()
         await recording?.value
@@ -300,6 +322,7 @@ final class ScanController: NSObject {
             phase = .done(room.id)
         } catch {
             let cause = Self.message(error: recordingError) ?? error.localizedDescription
+            UIApplication.shared.isIdleTimerDisabled = false
             phase = .failed("O scan não gerou uma planta. \(cause) A gravação foi mantida no projeto.")
         }
     }
@@ -323,7 +346,7 @@ extension ScanController: RoomCaptureSessionDelegate {
             guard phase == .scanning, Date().timeIntervalSince(lastSurfaces) > 2 else { return }
             lastSurfaces = Date()
             let scan = SurfaceScan(room)
-            sketch = RoomProcessor().sketch(known.merged(with: scan))
+            sketch = RoomProcessor().sketch(known.merged(with: near == nil ? scan.transformed(by: origin) : scan))
             try? await recorder?.write(scan)
         }
     }

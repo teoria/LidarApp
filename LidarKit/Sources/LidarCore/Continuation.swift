@@ -13,6 +13,7 @@ extension GravityTransform {
 }
 
 extension SurfaceScan {
+    public func transformed(by t: GravityTransform) -> SurfaceScan { transformed(by: t.world) }
     func transformed(by m: simd_float4x4) -> SurfaceScan {
         SurfaceScan(surfaces: surfaces.map { s in
             var s = s
@@ -130,13 +131,25 @@ extension RecordedSession {
         FileManager.default.fileExists(atPath: url.appending(path: "worldmap").path) && ((try? frameCount()) ?? 0) > 0
     }
 
+    /// Origem e primeiro quadro válido. As gravações feitas antes de o app anotar a origem mostram o salto nos próprios quadros.
+    func start() throws -> (origin: GravityTransform, frame: Int) {
+        if let origin = manifest.origin { return (origin, 0) }
+        var tracker = OriginTracker()
+        for (i, line) in try poseLines().prefix(50).enumerated() where line.pose.count == 16 {
+            let p = line.pose
+            tracker.add(simd_float4x4(columns: (SIMD4(p[0..<4]), SIMD4(p[4..<8]), SIMD4(p[8..<12]), SIMD4(p[12..<16]))), at: line.timestamp)
+            if tracker.jumps > 0 { return (tracker.shift, i) }
+        }
+        return (GravityTransform(), 0)
+    }
+
     /// Trechos de superfície vistos pela profundidade, de até 150 quadros.
-    func surfels() async throws -> [Surfel] {
+    func surfels(from first: Int = 0) async throws -> [Surfel] {
         let step = max(1, try frameCount() / 150)
         var chunks: [MeshChunk] = [], i = 0
         for try await frame in frames() {
             defer { i += 1 }
-            if i % step == 0, let chunk = frame.surface() { chunks.append(chunk) }
+            if i >= first, i % step == 0, let chunk = frame.surface() { chunks.append(chunk) }
         }
         return Surfel.sample(chunks, cell: 0.10)
     }
@@ -144,16 +157,17 @@ extension RecordedSession {
     /// Junta a este cômodo a gravação que o completa. As duas originais ficam intactas: quem chama apaga depois de salvar.
     public func completed(by addition: RecordedSession, room old: Room) async throws -> (session: RecordedSession, room: Room) {
         // O ARKit já se localizou no mapa antigo. O ajuste tira os centímetros que sobram.
-        var correction = GravityTransform(), warning: String?
+        let start = try addition.start()
+        var correction = start.origin, warning: String?
         do {
             var aligner = ScanAligner()
             // Em scans reais: com metade em comum o ajuste erra até 1 cm; abaixo de 35%, de 3 a 8 cm, pior que a localização do ARKit.
             aligner.minOverlap = 0.4
-            correction = try await aligner.align(addition.surfels(), to: surfels()).transform
+            correction = try await aligner.align(addition.surfels(from: start.frame), to: surfels(), from: start.origin).transform
         } catch let error as ScanAligner.Failure {
             warning = "Emenda entre as gravações não conferida; pode haver alguns centímetros de desvio. \(error.localizedDescription)"
         }
-        let merged = try write(addition, moved: correction.world, keeping: Set(old.openings.map(\.id)))
+        let merged = try write(addition, from: start.frame, moved: correction, keeping: Set(old.openings.map(\.id)))
         var room = try await RoomProcessor().process(merged.surfaces(), frames: merged, name: old.name, sessionID: merged.manifest.id)
         let known = Set(try marks().map(\.id)), located = ElectricalLocator().locate(try merged.marks().filter { !known.contains($0.id) }, in: room)
         room.electricalPoints = located.points
@@ -163,10 +177,11 @@ extension RecordedSession {
     }
 
     /// Monta a gravação completa numa pasta provisória e só no fim lhe dá o nome: uma queda não deixa sessão pela metade.
-    private func write(_ addition: RecordedSession, moved m: simd_float4x4, keeping openings: Set<UUID>) throws -> RecordedSession {
-        let fm = FileManager.default
+    private func write(_ addition: RecordedSession, from start: Int, moved correction: GravityTransform, keeping openings: Set<UUID>) throws -> RecordedSession {
+        let fm = FileManager.default, m = correction.world
         var manifest = manifest
         manifest.id = UUID()
+        manifest.map = correction  // o mapa que fica é o da gravação nova
         manifest.policy = addition.manifest.policy
         let folder = url.deletingLastPathComponent(), target = folder.appending(path: "\(manifest.id.uuidString).lidarsession", directoryHint: .isDirectory)
         let draft = folder.appending(path: "\(manifest.id.uuidString).parcial", directoryHint: .isDirectory)
@@ -178,7 +193,7 @@ extension RecordedSession {
 
             var lines = try poseLines(), marks = try marks()
             let first = (lines.map(\.index).max() ?? -1) + 1
-            for var line in try addition.poseLines() {
+            for var line in try addition.poseLines().dropFirst(start) {
                 guard line.pose.count == 16 else { throw StoreError.corruptFrame(line.index) }
                 let source = line.index
                 line.index += first

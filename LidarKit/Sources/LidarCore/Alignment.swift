@@ -21,6 +21,34 @@ public struct GravityTransform: Codable, Sendable, Equatable {
         let q = self(SIMD3(p, 0))
         return SIMD2(q.x, q.y)
     }
+    /// Aplica `first` e depois este.
+    public func after(_ first: GravityTransform) -> GravityTransform {
+        GravityTransform(yaw: yaw + first.yaw, translation: self(first.translation))
+    }
+}
+
+/// Percebe quando a origem das coordenadas muda no meio do caminho. Ao assumir a sessão, o RoomPlan volta a posição
+/// do aparelho para zero e mantém a direção; sem isto, o scan novo não encaixa no antigo.
+public struct OriginTracker: Sendable {
+    /// Leva as coordenadas atuais para as do começo.
+    public private(set) var shift = GravityTransform()
+    public private(set) var jumps = 0
+    private var last: (pose: simd_float4x4, time: Double)?
+    public init() {}
+
+    public mutating func add(_ pose: simd_float4x4, at time: Double) {
+        defer { last = (pose, time) }
+        guard let last, time > last.time, time - last.time < 1 else { return }
+        let old = last.pose.columns.3, new = pose.columns.3, moved = Double(simd_distance(old, new))
+        // Mais longe do que alguém anda nesse tempo, e chegando perto do zero.
+        guard moved > 0.08 + 2 * (time - last.time), simd_length(SIMD3(new.x, new.y, new.z)) < 0.3 else { return }
+        let m = last.pose * pose.inverse
+        var yaw = Double(atan2(-m.columns.0.z, m.columns.0.x))
+        if abs(yaw) < .pi / 7 { yaw = 0 }  // é a mão girando entre um quadro e outro
+        let turn = GravityTransform(yaw: yaw), p = SIMD3(Double(new.x), -Double(new.z), Double(new.y))
+        shift = shift.after(GravityTransform(yaw: yaw, translation: SIMD3(Double(old.x), -Double(old.z), Double(old.y)) - turn(p)))
+        jumps += 1
+    }
 }
 
 extension Room {
