@@ -1,0 +1,47 @@
+name: Testes
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pacote:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/test.sh
+        env:
+          AMOSTRAS: ${{ github.workspace }}/amostras
+      - uses: actions/upload-artifact@v7
+        with:
+          name: amostras
+          path: amostras
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: >
+          xcodebuild build -quiet -project LidarApp.xcodeproj -scheme LidarApp
+          -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO
+
+  # Abre a casa de exemplo com bibliotecas de fora: o app não é bom juiz do próprio arquivo.
+  arquivos:
+    needs: pacote
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: amostras
+          path: amostras
+      - run: pip install ifcopenshell==0.9.0.post1 ezdxf==1.4.5
+      - run: python scripts/conferir_arquivos.py amostras
