@@ -55,6 +55,9 @@ public struct FloorPlanPDF {
         guard let longest = walls.max(by: { $0.length.value < $1.length.value }), longest.length.value > 0 else {
             throw FloorPlanError.nothingToDraw
         }
+        // No andar de cima aparece a escada que chega nele.
+        let below = floor.flatMap { f in project.floors.firstIndex { $0.id == f.id } }.map { $0 > 0 ? project.floors[$0 - 1].placedRooms : [] } ?? []
+        let climbing = kind == .dimensions ? rooms.flatMap { $0.stairs ?? [] } : [], arriving = kind == .dimensions ? below.flatMap { $0.stairs ?? [] } : []
         let style = project.sheet ?? SheetStyle(), subject = floor?.name ?? rooms[0].name
         let (data, c) = try document("\(kind.title.capitalized(with: Locale(identifier: "pt_BR"))): \(subject)", style.page)
         c.beginPDFPage(nil)
@@ -70,6 +73,7 @@ public struct FloorPlanPDF {
                 if let leaf = room.leaf(hole.opening, through: body.through(hole.from, hole.to)) { ends.append(turned(leaf.tip)) }
             } } }
         }
+        ends += (climbing + arriving).flatMap(\.steps).joined().map(turned)
         let low = ends.reduce(ends[0], simd_min), high = ends.reduce(ends[0], simd_max)
         let (sheet, block, area) = frame(style, c)
         let scale = style.fitting(high - low, in: area.size), k = 1000 / Double(scale) * mm
@@ -88,6 +92,9 @@ public struct FloorPlanPDF {
             c.setLineWidth(0.7)
             c.drawPath(using: .fillStroke)
         }
+
+        for s in arriving { draw(s, up: false, at, c) }
+        for s in climbing { draw(s, up: true, at, c) }
 
         // Numeração única na folha. Cada vão fica com o cômodo dele: identificadores podem se repetir entre cômodos.
         var tags: [(String, Opening)] = [], next = 0
@@ -118,7 +125,7 @@ public struct FloorPlanPDF {
                 }
                 continue
             }
-            let p = at(room.labelSpot(points: kind == .electrical))
+            let p = at(room.labelSpot(points: kind == .electrical, arriving: arriving))
             if room.isClosed || floor != nil { text(room.name, p.offset(0, 5), floor == nil ? 11 : 9, bold: true, align: 0.5, width: 60 * mm, c) }
             if kind != .electrical, let area = room.area {
                 text("A = \(metres(area)) m²", p.offset(0, -7), 9, color: color(area.origin), align: 0.5, c)
@@ -239,6 +246,23 @@ public struct FloorPlanPDF {
         c.rotate(by: angle)
         text(beam.label, CGPoint(x: 0, y: wide >= 10 && !tight ? -2.3 : above ? shift : -shift - 5), 6.5, color: pending ? deducedColor : color(beam.origin), align: 0.5, c)
         c.restoreGState()
+    }
+
+    /// Pisos e a seta de quem sobe ou, no andar de cima, de quem desce.
+    private static func draw(_ stair: Stair, up: Bool, _ at: (SIMD2<Double>) -> CGPoint, _ c: CGContext) {
+        c.setStrokeColor(up ? black : gray)
+        c.setLineWidth(0.5)
+        for step in stair.steps {
+            c.addLines(between: step.map(at))
+            c.closePath()
+        }
+        c.strokePath()
+        let path = (up ? stair.path : stair.path.reversed()).map(at), a = path[path.count - 2], b = path[path.count - 1], angle = atan2(b.y - a.y, b.x - a.x)
+        c.setLineWidth(0.8)
+        c.addLines(between: path)
+        for side in [2.6, -2.6] { c.addLines(between: [b, CGPoint(x: b.x + 6 * cos(angle + side), y: b.y + 6 * sin(angle + side))]) }
+        c.strokePath()
+        plate(up ? "SOBE" : "DESCE", path[0].offset((path[1].x - path[0].x) * 0.25, (path[1].y - path[0].y) * 0.25 - 2.3), 6.5, up ? black : gray, c)
     }
 
     /// Cota do lado de fora. O contorno é anti-horário, então fora é a direita da parede.
@@ -481,6 +505,7 @@ public struct FloorPlanPDF {
             })
             if onCeiling.isEmpty { row("Nenhum ponto marcado no teto.") }
         } else {
+            for s in rooms.flatMap({ $0.stairs ?? [] }) { row("\(s.label), largura \(metres(s.width)) m", 7) }
             list("Vãos (largura x altura / peitoril)", tags.map { tag, o in
                 ("\(tag)  \(metres(o.width)) x \(metres(o.height))" + (o.kind == .window ? " / \(metres(o.sill))" : ""), color(o.width.origin))
             })

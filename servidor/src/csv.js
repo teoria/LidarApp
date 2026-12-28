@@ -40,6 +40,7 @@ export function csv(projeto) {
     // Corre no alto da parede, então portas e janelas não descontam.
     if (r.mouldingHeight > 0) linhas.push(`${nome};Moldura do teto;${metros(perimetro(r).value)};m;${perimetro(r).origin}`)
     for (const [item, n] of [['Portas', q.portas], ['Janelas', q.janelas], ['Vãos', q.vaos], ...(vigas(r).length ? [['Vigas', vigas(r).length]] : []), ...q.pontos.map(([k, n]) => [PONTOS[k], n])]) linhas.push(`${nome};${item};${n};un;`)
+    for (const e of r.stairs ?? []) linhas.push(`${nome};Degraus da escada (${metros(e.rise)} x ${metros(e.tread)});${e.risers};un;manual`)
   }
   return '\u{FEFF}' + linhas.join('\r\n') + '\r\n' // a marca faz o Excel ler os acentos
 }

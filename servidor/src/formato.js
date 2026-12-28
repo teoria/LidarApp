@@ -63,6 +63,10 @@ const comodo = obj({
   placement: op(obj({ yaw: num(-1000, 1000), translation: vetor(3, num(-10000, 10000)) })),
   notes: op(texto(10000)),
   beams: op(lista(200, obj({ id: uuid, start: ponto, end: ponto, width: medida(0.01, 20), drop: medida(0, 20), status: situacao }))),
+  stairs: op(lista(20, obj({
+    id: uuid, start: ponto, direction: vetor(2, num(-1.001, 1.001)), width: medida(0.1, 20), tread: medida(0.05, 5), rise: medida(0.01, 5),
+    risers: int(2, 60), shape: um('reta', 'L', 'U'), firstRisers: int(0, 60), turnsLeft: bool,
+  }))),
   dismissedOpenings: op(lista(1000, ponto)),
 })
 const projeto = obj({

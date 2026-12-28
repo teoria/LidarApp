@@ -13,6 +13,7 @@ struct ReviewView: View {
     @State private var continuing = false
     @State private var working = false
     @State private var addingBeam = false
+    @State private var addingStair = false
 
     private struct SharedPDF: Identifiable { let id = UUID(); let url: URL }
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
@@ -129,6 +130,7 @@ struct ReviewView: View {
             }
 
             beams
+            stairs
 
             if room.isClosed {
                 Section { NavigationLink("Elevações das paredes") { ElevationsView(projectID: projectID, room: room) } }
@@ -220,6 +222,7 @@ struct ReviewView: View {
             ScanView(projectID: projectID, roomName: room.name, continuing: room)
         }
         .sheet(isPresented: $addingBeam) { AddBeamView(room: room) { room.beams = (room.beams ?? []) + [$0] } }
+        .sheet(isPresented: $addingStair) { AddStairView(room: room) { room.stairs = (room.stairs ?? []) + [$0] } }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
     }
@@ -257,6 +260,23 @@ struct ReviewView: View {
             }
         }
     }
+
+    /// O sensor não entrega os degraus: a escada entra com as medidas da trena.
+    @ViewBuilder private var stairs: some View {
+        let typed = room.stairs ?? []
+        if room.isClosed || !typed.isEmpty {
+            Section {
+                ForEach(typed) { s in
+                    LabeledContent(s.label) { Text("sobe \(metres(s.climb)) m") }
+                }
+                .onDelete { room.stairs?.remove(atOffsets: $0) }
+                if room.isClosed { Button("Acrescentar escada", systemImage: "plus") { addingStair = true } }
+            } header: { Text("Escadas") } footer: {
+                Text(typed.isEmpty ? "O scan não mede degraus. Digite as medidas de trena no cômodo de onde a escada sobe." : "Para corrigir, arraste a linha para a esquerda, exclua e acrescente de novo.")
+            }
+        }
+    }
+
     private func set(_ beam: Beam, _ change: (inout Beam) -> Void) {
         guard let i = room.beams?.firstIndex(where: { $0.id == beam.id }) else { return }
         change(&room.beams![i])
@@ -410,6 +430,89 @@ private struct AddBeamView: View {
         LabeledContent(title) {
             TextField("0,00", value: value, format: .number.precision(.fractionLength(2)).locale(Locale(identifier: "pt_BR")))
                 .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("\(title), em metros")
+        }
+    }
+}
+
+/// Escada medida com a trena, encostada ou paralela a uma parede.
+private struct AddStairView: View {
+    let room: Room
+    let done: (Stair) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var wall: Wall.ID?
+    @State private var toRight = true
+    @State private var corner: Double? = 0
+    @State private var distance: Double? = 0
+    @State private var width: Double?
+    @State private var tread: Double?
+    @State private var rise: Double?
+    @State private var risers: Int?
+    @State private var shape = Stair.Shape.straight
+    @State private var firstRisers: Int?
+    @State private var turnsLeft = false
+    @State private var refused = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Formato", selection: $shape) {
+                        Text("Reta").tag(Stair.Shape.straight)
+                        Text("Em L, com patamar").tag(Stair.Shape.quarter)
+                        Text("Em U, com patamar").tag(Stair.Shape.half)
+                    }
+                    count("Espelhos até o andar de cima", $risers)
+                    if shape != .straight {
+                        count("Espelhos até o patamar", $firstRisers)
+                        Picker("No patamar, vira para a", selection: $turnsLeft) { Text("Direita").tag(false); Text("Esquerda").tag(true) }
+                    }
+                    field("Altura do espelho", $rise)
+                    field("Piso, a parte onde se pisa", $tread)
+                    field("Largura", $width)
+                } header: { Text("Degraus") } footer: {
+                    Text("Em metros. Espelho é a parte de pé do degrau. Conte todos, inclusive o último, que já chega no andar de cima." + (rise.flatMap { r in risers.map { " Total: \(metres(r * Double($0))) m." } } ?? ""))
+                }
+                Section {
+                    Picker("Ao lado da parede", selection: $wall) {
+                        Text("Escolha").tag(Wall.ID?.none)
+                        ForEach(room.outline) { w in Text(wallTag(room.walls.firstIndex { $0.id == w.id } ?? 0)).tag(Optional(w.id)) }
+                    }
+                    Picker("Começa subindo para a", selection: $toRight) { Text("Direita").tag(true); Text("Esquerda").tag(false) }
+                    field("Do canto esquerdo ao primeiro degrau", $corner)
+                    field("Da parede até a escada", $distance)
+                } header: { Text("Lugar") } footer: { Text("De dentro do cômodo, de frente para a parede. Use 0 para escada encostada. As letras são as da prévia da planta.") }
+                if refused { Label("Confira a parede, os números e o lado. A escada tem de caber dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            .navigationTitle("Acrescentar escada")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Acrescentar") {
+                        endEditing()
+                        Task {
+                            try? await Task.sleep(for: .seconds(0.1))
+                            guard let wall, let corner, let distance, let width, let tread, let rise, let risers,
+                                  let stair = room.stair(along: wall, toRight: toRight, corner: corner, distance: distance, width: width, tread: tread, rise: rise, risers: risers,
+                                                         shape: shape, firstRisers: firstRisers ?? 0, turnsLeft: turnsLeft) else { refused = true; return }
+                            done(stair)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func field(_ title: String, _ value: Binding<Double?>) -> some View {
+        LabeledContent(title) {
+            TextField("0,00", value: value, format: .number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR")))
+                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("\(title), em metros")
+        }
+    }
+    private func count(_ title: String, _ value: Binding<Int?>) -> some View {
+        LabeledContent(title) {
+            TextField("0", value: value, format: .number).keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityLabel(title)
         }
     }
 }

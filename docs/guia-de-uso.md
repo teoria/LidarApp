@@ -258,7 +258,14 @@ Um cômodo escaneado sem Partir de precisa ser posicionado à mão. Abra **Plant
 
 Assim a altura entre os andares é medida. Sem isso, o app deduz: teto de baixo mais 15 cm, com asterisco. Você também pode digitar a altura do piso.
 
-A escada não é desenhada. Meça os degraus com a trena e anote em **Observações**.
+**Desenhar a escada.** O scan não mede degraus. Meça com a trena e, na revisão do cômodo de onde ela sobe, toque em **Acrescentar escada**.
+
+1. Escolha o formato: reta, em L ou em U, as duas últimas com patamar.
+2. Conte os espelhos, que são as partes de pé dos degraus, inclusive o último, que já chega no andar de cima.
+3. Digite a altura do espelho, o piso e a largura.
+4. Diga ao lado de qual parede ela fica e para que lado começa a subir.
+
+Ela aparece na planta, no DXF, no IFC e na planilha. Na planta do andar de cima sai com a palavra DESCE. Escada curva ou com degraus em leque não é desenhada: anote em **Observações**.
 
 ## 6. Pontos elétricos e o que o app não mostra
 

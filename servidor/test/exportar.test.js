@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { csv } from '../src/csv.js'
 import { dxf } from '../src/dxf.js'
 import { comprimir, ifc, texto } from '../src/ifc.js'
-import { abertura, area, corpos, folha, furos, niveis, posicionado } from '../src/modelo.js'
+import { lerProjeto } from '../src/formato.js'
+import { abertura, area, corpos, degraus, folha, furos, niveis, posicionado } from '../src/modelo.js'
 import { svg } from '../src/svg.js'
 import { casa, subir } from './apoio.js'
 
@@ -170,4 +171,25 @@ test('o projeto no limite de tamanho ainda sai rápido', () => {
   const inicio = performance.now()
   ifc(p); dxf(p, p.floors[0]); svg(p.floors[0].rooms, { titulo: 'x' })
   assert.ok(performance.now() - inicio < 10_000)
+})
+
+test('escada em L e em U sai nos quatro formatos', () => {
+  const p = casa(), r = p.floors[0].rooms[0], medida = value => ({ value, origin: 'manual' })
+  const escada = { id: '6A5C7C43-9A3B-4B51-8C0B-3E1B0C0F7A11', start: [1, 1], direction: [1, 0], width: medida(0.8), tread: medida(0.25), rise: medida(0.18), risers: 9, shape: 'U', firstRisers: 5, turnsLeft: true }
+  const area = q => q.reduce((s, a, i) => { const b = q[(i + 1) % q.length]; return s + (a[0] * b[1] - a[1] * b[0]) / 2 }, 0)
+  for (const [shape, patamar] of [['reta', 0.25 * 0.8], ['L', 0.64], ['U', 1.28]]) {
+    const { pisos } = degraus({ ...escada, shape })
+    assert.equal(pisos.length, 8)
+    perto(pisos.reduce((s, q) => s + area(q), 0), 7 * 0.2 + patamar)
+  }
+  // Sobe 4 pisos de 25 cm, vira 80 cm à esquerda no patamar e volta outros 3.
+  const fim = degraus(escada).caminho.at(-1)
+  perto(fim[0], 1.25); perto(fim[1], 1.8)
+  r.stairs = [escada]
+  assert.deepEqual(lerProjeto(p).ignorados, [])
+  assert.throws(() => lerProjeto({ ...p, floors: [{ ...p.floors[0], rooms: [{ ...r, stairs: [{ ...escada, risers: 1e9 }] }] }] }), { codigo: 'formato_invalido' })
+  assert.ok(dxf(p, p.floors[0]).toString('latin1').includes('SOBE Escada 9 x 0,18'))
+  assert.ok(svg(p.floors[0].rooms, { titulo: 'x', completa: true }).toString().includes('SOBE'))
+  assert.equal(ifc(p).split('=IFCSTAIR(').length, 2)
+  assert.ok(csv(p).includes('Degraus da escada (0,18 x 0,25);9;un;manual'))
 })

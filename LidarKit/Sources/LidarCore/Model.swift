@@ -69,6 +69,8 @@ public struct Room: Codable, Sendable, Identifiable {
     public var notes: String?
     /// Vigas e rebaixos achados no teto. Entram na entrega só depois de confirmados.
     public var beams: [Beam]?
+    /// Escadas que partem deste cômodo para o andar de cima.
+    public var stairs: [Stair]?
     /// Onde estavam os vãos que o usuário apagou, nas coordenadas do cômodo.
     public var dismissedOpenings: [SIMD2<Double>]?
 

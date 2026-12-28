@@ -127,6 +127,7 @@ export function posicionado(r) {
     walls: r.walls.map(w => ({ ...w, start: leva(w.start), end: leva(w.end) })),
     electricalPoints: r.electricalPoints.map(p => p.wallID ? p : { ...p, ceilingPosition: leva(p.ceilingPosition) }),
     beams: r.beams?.map(b => ({ ...b, start: leva(b.start), end: leva(b.end) })),
+    stairs: r.stairs?.map(e => ({ ...e, start: leva(e.start), direction: menos(leva(mais(e.start, e.direction)), leva(e.start)) })),
   }
 }
 
@@ -249,6 +250,27 @@ export function cantosDaViga(b) {
   const l = distancia(b.start, b.end), d = vezes(menos(b.end, b.start), 1 / l), n = [-d[1] * b.width.value / 2, d[0] * b.width.value / 2]
   return [menos(b.start, n), menos(b.end, n), mais(b.end, n), mais(b.start, n)]
 }
+
+/** Pisos de baixo para cima, patamar incluído, e o caminho de quem sobe. É o `Stair.steps` e o `Stair.path` do Swift. */
+export function degraus(s) {
+  const u = s.direction, lado = s.turnsLeft ? 1 : -1, v = [-u[1] * lado, u[0] * lado], w = s.width.value, t = s.tread.value
+  const caixote = (p, d, fundo, largura) => { const n = [-d[1] * largura / 2, d[0] * largura / 2], q = mais(p, vezes(d, fundo)); return [menos(p, n), menos(q, n), mais(q, n), mais(p, n)] }
+  const lance = (p, d, n) => Array.from({ length: Math.max(0, n) }, (_, i) => caixote(mais(p, vezes(d, i * t)), d, t, w))
+  if (s.shape === 'reta') return { pisos: lance(s.start, u, s.risers - 1), caminho: [s.start, mais(s.start, vezes(u, (s.risers - 1) * t))] }
+  const antes = Math.min(Math.max(s.firstRisers, 1), s.risers - 1), canto = mais(s.start, vezes(u, (antes - 1) * t)), resto = s.risers - 1 - antes, virada = mais(canto, vezes(u, w / 2))
+  if (s.shape === 'L') return { pisos: [...lance(s.start, u, antes - 1), caixote(canto, u, w, w), ...lance(mais(virada, vezes(v, w / 2)), v, resto)], caminho: [s.start, virada, mais(virada, vezes(v, w / 2 + resto * t))] }
+  const volta = mais(virada, vezes(v, w))
+  return { pisos: [...lance(s.start, u, antes - 1), caixote(mais(canto, vezes(v, w / 2)), u, w, 2 * w), ...lance(mais(canto, vezes(v, w)), vezes(u, -1), resto)], caminho: [s.start, virada, volta, menos(volta, vezes(u, w / 2 + resto * t))] }
+}
+export const nomeDaEscada = s => `Escada ${s.risers} x ${metros(s.rise)}, piso ${metros(s.tread)}`
+/** Os dois riscos da ponta da seta, com `t` metros. */
+export function seta(caminho, t = 0.12) {
+  const [a, b] = caminho.slice(-2), d = vezes(menos(b, a), 1 / distancia(a, b)), n = [-d[1] * t / 2, d[0] * t / 2], q = menos(b, vezes(d, t))
+  return [[b, mais(q, n)], [b, menos(q, n)]]
+}
+const pares = p => p.slice(1).map((q, i) => [p[i], q])
+/** Todos os riscos da escada: pisos, caminho e seta. */
+export const riscosDaEscada = s => { const { pisos, caminho } = degraus(s); return [...pisos.flatMap(p => pares([...p, p[0]])), ...pares(caminho), ...seta(caminho)] }
 
 // MARK: Entrega
 

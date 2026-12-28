@@ -80,6 +80,6 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 
 ## O que ficou de fora
 
-- Achar tomadas sozinho pela câmera, escada na planta, emendas das fotos de parede.
+- Achar tomadas sozinho pela câmera, emendas das fotos de parede.
 - Pagamento, e-mail e hospedagem do servidor. Dependem de contas e contratos seus.
 - Abrir os arquivos no Revit, no Archicad e no AutoCAD. Eles passaram só em `ifcopenshell` e `ezdxf`.

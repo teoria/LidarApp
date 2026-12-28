@@ -147,6 +147,7 @@ extension Room {
         room.mouldingHeight = old.mouldingHeight
         room.placement = old.placement  // a gravação juntada usa as coordenadas da primeira
         room.notes = old.notes
+        room.stairs = old.stairs
         if old.ceilingHeight.origin == .manual { room.ceilingHeight = old.ceilingHeight }
         for i in room.walls.indices { room.walls[i].tapeLength = old.walls.first { $0.id == walls[i].id }?.tapeLength }
         for i in room.walls.indices { room.walls[i].gap?.answer = old.walls.first { $0.id == walls[i].id }?.gap?.answer }

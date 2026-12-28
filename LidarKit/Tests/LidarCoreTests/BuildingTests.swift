@@ -315,11 +315,16 @@ private func area(_ path: CGPath) -> Double {
 /// Grava uma amostra de cada arquivo em `AMOSTRAS`, para o CI abrir com bibliotecas de fora.
 @Test func writeSamples() throws {
     guard let path = ProcessInfo.processInfo.environment["AMOSTRAS"] else { return }
-    let dir = URL(filePath: path, directoryHint: .isDirectory), project = sampleBuilding(), floor = project.floors[0]
+    let dir = URL(filePath: path, directoryHint: .isDirectory)
+    var project = sampleBuilding()
+    // Em U, no canto da parede C da sala, com 7 espelhos até o patamar e 7 dali ao andar de cima.
+    let sala = project.floors[0].rooms[0]
+    project.floors[0].rooms[0].stairs = [try #require(sala.stair(along: sala.walls[2].id, toRight: true, corner: 0.9, distance: 0, width: 0.8, tread: 0.25, rise: 0.18, risers: 14, shape: .half, firstRisers: 7, turnsLeft: false))]
+    let floor = project.floors[0]
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let cut = SectionCut(point: floor.placedRooms[0].walls[0].start + SIMD2(1, 0), angle: .pi / 2)
     for (name, data) in try [("casa.ifc", IFC.render(project: project)), ("terreo.dxf", DXF.render(project: project, floor: floor)),
-                             ("planta.pdf", FloorPlanPDF.render(project: project, floor: floor)), ("forro.pdf", FloorPlanPDF.render(project: project, floor: floor, sheet: .ceiling)),
+                             ("planta.pdf", FloorPlanPDF.render(project: project, floor: floor)), ("superior.pdf", FloorPlanPDF.render(project: project, floor: project.floors[1])), ("forro.pdf", FloorPlanPDF.render(project: project, floor: floor, sheet: .ceiling)),
                              ("eletrica.pdf", FloorPlanPDF.render(project: project, floor: floor, sheet: .electrical)),
                              ("corte.pdf", FloorPlanPDF.renderSection(project: project, cut: cut)), ("relatorio.pdf", ReportPDF.render(project: project))] {
         try data.write(to: dir.appending(path: name))
@@ -369,4 +374,39 @@ private func area(_ path: CGPath) -> Double {
         let inside = room.walls.map(\.length.value).reduce(0, +)
         #expect(abs(length - (2 * inside + 8 * 0.15)) < 0.05, "\(degrees)° \(length) \(inside)")
     }
+}
+
+@Test func stairsKeepShapeAndFollowTheRoom() throws {
+    var l = sampleL()
+    // Encostada na parede A, de 4,20 m, subindo para a direita de quem a olha: 14 espelhos, 13 pisos de 28 cm.
+    func make(_ shape: Stair.Shape, _ risers: Int = 14, corner: Double = 0.2, first: Int = 0, left: Bool = false) -> Stair? {
+        l.stair(along: l.walls[0].id, toRight: true, corner: corner, distance: 0, width: 0.8, tread: 0.28, rise: 0.18, risers: risers, shape: shape, firstRisers: first, turnsLeft: left)
+    }
+    let straight = try #require(make(.straight))
+    #expect(straight.steps.count == 13 && abs(straight.climb - 2.52) < 1e-9)
+    // De dentro, o fim da parede A fica à esquerda: a escada parte dele e volta para o início.
+    #expect(simd_distance(straight.start, SIMD2(4, 0.4)) < 1e-9 && simd_distance(straight.path[1], SIMD2(4 - 13 * 0.28, 0.4)) < 1e-9)
+    #expect(make(.straight, 20) == nil && make(.straight, 1) == nil && make(.quarter, 10, first: 10) == nil)  // não cabe, ou número impossível
+    for shape in Stair.Shape.allCases {
+        let s = try #require(make(shape, 9, first: 5))
+        #expect(s.steps.count == 8 && s.steps.allSatisfy { signedArea($0) > 0 })
+        // O caminho passa por dentro de todos os pisos, e nenhum piso cobre outro.
+        let landing = shape == .straight ? 0.28 * 0.8 : shape == .quarter ? 0.8 * 0.8 : 0.8 * 1.6
+        #expect(abs(s.steps.reduce(0) { $0 + signedArea($1) } - (7 * 0.28 * 0.8 + landing)) < 1e-9)
+        for (i, a) in s.steps.enumerated() { for b in s.steps.dropFirst(i + 1) { #expect(!contains(a, b.reduce(.zero, +) / 4)) } }
+    }
+    // Subindo para oeste, a esquerda é o sul, onde está a parede A: virar para lá sai do cômodo.
+    #expect(make(.quarter, 9, first: 5, left: true) == nil)
+
+    l.stairs = [try #require(make(.half, 9, first: 5))]
+    let moved = l.transformed(by: GravityTransform(yaw: .pi / 2, translation: SIMD3(1, 2, 0)))
+    #expect(simd_distance(moved.stairs![0].direction, SIMD2(0, -1)) < 1e-9 && moved.keepingEdits(of: moved).stairs?.count == 1)
+    var again = l
+    again.stairs = nil
+    #expect(again.keepingEdits(of: l).stairs?.count == 1)
+
+    let project = Project(name: "Casa")
+    #expect(PDFDocument(data: try FloorPlanPDF.render(project: project, room: l))?.string?.contains("SOBE") == true)
+    #expect(String(data: try DXF.render(project: project, room: l), encoding: .windowsCP1252)!.contains("8\r\nESCADAS"))
+    #expect(Quantities.csv([l]).contains("Degraus da escada (0,18 x 0,28);9;un;manual"))
 }

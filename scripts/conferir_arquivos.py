@@ -35,6 +35,11 @@ assert len(beam) == 3, beam
 vertices = ifcopenshell.util.shape.get_shape_vertices(ifcopenshell.geom.create_shape(settings, beam[0]), ifcopenshell.geom.create_shape(settings, beam[0]).geometry)
 assert abs(vertices[:, 2].min() - 2.4) < 1e-3 and abs(vertices[:, 2].max() - 2.7) < 1e-3, vertices
 
+# Em U: 6 + 6 pisos de 25 x 80 cm e o patamar de 80 x 160. O último piso fica a 13 espelhos do chão, e o 14º é o andar de cima.
+stair, = model.by_type("IfcStair")
+vertices = ifcopenshell.util.shape.get_shape_vertices(ifcopenshell.geom.create_shape(settings, stair), ifcopenshell.geom.create_shape(settings, stair).geometry)
+assert abs(vertices[:, 2].min()) < 1e-3 and abs(vertices[:, 2].max() - 13 * 0.18) < 1e-3, vertices
+
 for name in ["terreo.dxf", "l-planta.dxf"]:
     drawing = ezdxf.readfile(folder / name)
     errors = drawing.audit().errors

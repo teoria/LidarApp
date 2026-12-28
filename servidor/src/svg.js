@@ -1,4 +1,4 @@
-import { area, caixa, cantosDaViga, cheios, comprimento, deduzida, direcao, distancia, corpos, folha, furos, mais, medida, metros, miolo, naParede, notaDaEspessura, numerar, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
+import { area, caixa, cantosDaViga, cheios, comprimento, deduzida, direcao, distancia, corpos, folha, furos, mais, medida, metros, miolo, naParede, nomeDaEscada, notaDaEspessura, numerar, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, riscosDaEscada, vezes, vigas } from './modelo.js'
 import { html } from './html.js'
 import { leitura } from './dxf.js'
 
@@ -74,6 +74,9 @@ export function svg(originais, { titulo, eletrica = false, completa = false, pre
       const trechos = cheios(r, w), maior = trechos.reduce((x, y) => y[1] - y[0] > x[1] - x[0] ? y : x, trechos[0] ?? [0, l]), valor = metros(de)
       if ((maior[1] - maior[0]) * 100 > valor.length * 7.5) saida.push(aoLado(valor, naParede(w, maior[0]), naParede(w, maior[1]), vezes(dentro, 0.14), { tinta: cor(de) }))
     }
+    if (!eletrica) for (const e of r.stairs ?? []) {
+      saida.push(riscosDaEscada(e).map(([a, b]) => linha(a, b, TINTA, 0.8)), html`<g paint-order="stroke" stroke="#fff" stroke-width="3">${escrever('SOBE', em(mais(e.start, vezes(e.direction, 0.12))), { tamanho: 9 })}</g>`)
+    }
     if (!eletrica) for (const v of vigas(r)) {
       const [a, b, c, f] = cantosDaViga(v), dado = deduzida(v.width) || deduzida(v.drop) ? LARANJA : TINTA
       saida.push(linha(a, b, dado, 1, '10 5'), linha(f, c, dado, 1, '10 5'), aoLado(`viga ${metros(v.width)} x ${metros(v.drop)}`, v.start, v.end, [0, 0], { tamanho: Math.min(9, Math.max(6, v.width.value * 60)), tinta: dado }))
@@ -109,6 +112,7 @@ export function svg(originais, { titulo, eletrica = false, completa = false, pre
       dizer('Parede em laranja tracejado: não verificada, pode ter pontos que o app não viu.', { tinta: LARANJA })
       dizer('Não use este desenho para decidir onde furar, cortar ou demolir.')
     } else {
+      for (const e of comodos.flatMap(r => r.stairs ?? [])) dizer(`${nomeDaEscada(e)}, largura ${metros(e.width)}`)
       if (quadro.length) dizer('Vãos: largura x altura / peitoril', { peso: 700 })
       for (const [s, laranja] of quadro) dizer(s, { tinta: laranja ? LARANJA : TINTA })
       dizer(notaDaEspessura(solidos))

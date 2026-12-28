@@ -6,7 +6,7 @@ import simd
 /// Ele não tem variável de unidade, então a unidade vai num texto dentro do desenho.
 public enum DXF {
     private static let layers: [(name: String, color: Int, dashed: Bool)] = [
-        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PAREDES-EXTERNA", 9, false), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true), ("VIGAS", 40, true),
+        ("PAREDES", 7, false), ("PAREDES-DEDUZIDAS", 30, true), ("PAREDES-EXTERNA", 9, false), ("PORTAS", 3, false), ("JANELAS", 5, false), ("VAOS", 8, true), ("VIGAS", 40, true), ("ESCADAS", 4, false),
         ("COTAS", 1, false), ("COTAS-DEDUZIDAS", 30, false), ("TEXTOS", 7, false), ("ELETRICA", 6, false),
     ]
 
@@ -85,6 +85,12 @@ public enum DXF {
                 var side = SIMD2(-beam.direction.y, beam.direction.x)
                 if simd_dot(room.labelSpot() - middle, side) < 0 { side = -side }
                 text(beam.label, wall < beam.width.value / 2 + 0.2 ? middle + side * (0.45 - wall) : middle - SIMD2(0, 0.03), "VIGAS", size: 0.07, angle: reading(beam.direction))
+            }
+            for stair in room.stairs ?? [] {
+                for s in stair.steps { for i in s.indices { line(s[i], s[(i + 1) % s.count], "ESCADAS") } }
+                let path = stair.path, d = simd_normalize(path[path.count - 1] - path[path.count - 2]), n = SIMD2(-d.y, d.x), tip = path[path.count - 1]
+                for (a, b) in zip(path, path.dropFirst()) + [(tip, tip - d * 0.12 + n * 0.06), (tip, tip - d * 0.12 - n * 0.06)] { line(a, b, "ESCADAS") }
+                text("SOBE \(stair.label)", path[0] - stair.direction * 0.15, "ESCADAS", size: 0.07, angle: reading(SIMD2(-stair.direction.y, stair.direction.x)))
             }
             for mark in room.electricalPoints where mark.status != .rejected {
                 guard let p = mark.position(in: room) else { continue }

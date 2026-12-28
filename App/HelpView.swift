@@ -465,7 +465,10 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             HelpSection(title: "Andares e escada", items: [
                 HelpItem(title: "Outro andar", icon: "square.stack.3d.up", text: "Toque em Acrescentar andar e escolha o andar ao preparar o scan."),
                 HelpItem(title: "Pela escada", icon: "stairs", text: "Use Partir de com um cômodo do andar de baixo, suba com a câmera livre e toque em Começar aqui. Assim a altura entre os andares é medida. Sem isso, ela é deduzida e leva asterisco."),
-                HelpItem(title: "A escada não é desenhada", icon: "info.circle", text: "Meça os degraus com a trena e anote em Observações."),
+                HelpItem(title: "Desenhar a escada", icon: "ruler", text: "O scan não mede degraus. Meça com a trena e digite na revisão.", steps: [
+                    "Na revisão do cômodo de onde ela sobe, toque em Acrescentar escada.", "Escolha o formato: reta, em L ou em U.",
+                    "Conte os espelhos, inclusive o último, que já chega no andar de cima. Digite a altura do espelho, o piso e a largura.",
+                    "Diga ao lado de qual parede ela fica e para que lado começa a subir. Escada curva não é desenhada: anote em Observações."]),
             ]),
         ]
         case .eletrica: [

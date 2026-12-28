@@ -1,9 +1,9 @@
-import { altura, area, caixa, cantosDaViga, comprimento, deduzida, direcao, distancia, corpos, exigirPronto, folha, furos, mais, medida, menos, metros, miolo, naParede, notaDaEspessura, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, vezes, vigas } from './modelo.js'
+import { altura, area, caixa, cantosDaViga, comprimento, deduzida, direcao, distancia, corpos, exigirPronto, folha, furos, mais, medida, menos, metros, miolo, naParede, nomeDaEscada, notaDaEspessura, paraFora, passante, pedacos, PONTOS, pontosVisiveis, posicao, posicionado, RESSALVAS, riscosDaEscada, vezes, vigas } from './modelo.js'
 
 const LARANJA = 30
 const CAMADAS = [
   ['PAREDES', 7], ['PAREDES-DEDUZIDAS', LARANJA, true], ['PAREDES-EXTERNA', 9], ['PORTAS', 3], ['JANELAS', 5], ['VAOS', 8, true],
-  ['COTAS', 1], ['COTAS-DEDUZIDAS', LARANJA], ['TEXTOS', 7], ['ELETRICA', 6], ['VIGAS', 40, true],
+  ['COTAS', 1], ['COTAS-DEDUZIDAS', LARANJA], ['TEXTOS', 7], ['ELETRICA', 6], ['VIGAS', 40, true], ['ESCADAS', 4],
 ]
 
 /** Planta de um andar em DXF R12 (AC1009), em metros. O R12 não declara a unidade, então ela vai num texto do desenho. */
@@ -65,6 +65,10 @@ export function dxf(projeto, andar) {
       linha(a, b, 'VIGAS')
       linha(d, c, 'VIGAS')
       texto(`Viga ${metros(v.width)} x ${metros(v.drop)}`, vezes(mais(v.start, v.end), 0.5), 'VIGAS', { tamanho: 0.07, angulo: leitura(direcao(v)), laranja: deduzida(v.width) || deduzida(v.drop) })
+    }
+    for (const e of r.stairs ?? []) {
+      for (const [a, b] of riscosDaEscada(e)) linha(a, b, 'ESCADAS')
+      texto(`SOBE ${nomeDaEscada(e)}`, menos(e.start, vezes(e.direction, 0.15)), 'ESCADAS', { tamanho: 0.07, angulo: leitura([-e.direction[1], e.direction[0]]) })
     }
     for (const p of pontosVisiveis(r)) {
       const onde = posicao(p, r)

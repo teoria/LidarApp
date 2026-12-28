@@ -35,13 +35,14 @@ public enum IFC {
         let units = add("IFCUNITASSIGNMENT(" + list([("LENGTHUNIT", "METRE"), ("AREAUNIT", "SQUARE_METRE"), ("VOLUMEUNIT", "CUBIC_METRE"), ("PLANEANGLEUNIT", "RADIAN")]
             .map { add("IFCSIUNIT(*,.\($0.0).,$,.\($0.1).)") }) + ")")
         /// Prisma: contorno na base e altura.
-        func prism(_ outline: [SIMD2<Double>], from z: Double, height: Double) -> String {
+        func solid(_ outline: [SIMD2<Double>], from z: Double, height: Double) -> String {
             let points = outline.map { add("IFCCARTESIANPOINT((\(n($0.x)),\(n($0.y))))") }
             let profile = add("IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,\(add("IFCPOLYLINE(\(list(points + [points[0]])))")))")
             let base = add("IFCAXIS2PLACEMENT3D(\(point(0, 0, z)),\(up),\(east))")
-            let solid = add("IFCEXTRUDEDAREASOLID(\(profile),\(base),\(up),\(n(height)))")
-            return add("IFCPRODUCTDEFINITIONSHAPE($,$,(\(add("IFCSHAPEREPRESENTATION(\(context),'Body','SweptSolid',(\(solid)))"))))")
+            return add("IFCEXTRUDEDAREASOLID(\(profile),\(base),\(up),\(n(height)))")
         }
+        func shape(_ solids: [String]) -> String { add("IFCPRODUCTDEFINITIONSHAPE($,$,(\(add("IFCSHAPEREPRESENTATION(\(context),'Body','SweptSolid',\(list(solids)))"))))") }
+        func prism(_ outline: [SIMD2<Double>], from z: Double, height: Double) -> String { shape([solid(outline, from: z, height: height)]) }
         func box(_ a: Double, _ b: Double, _ y0: Double, _ y1: Double, _ z: Double, _ h: Double) -> String {
             prism([SIMD2(a, y0), SIMD2(b, y0), SIMD2(b, y1), SIMD2(a, y1)], from: z, height: h)
         }
@@ -104,6 +105,14 @@ public enum IFC {
                     let beam = add("IFCBEAM(\(guid(b.id)),$,\(text("\(room.name) viga \(i + 1)")),$,$,\(placement(place, 0, 0, 0)),\(prism(b.footprint, from: h - b.drop.value, height: b.drop.value)),$,.BEAM.)")
                     elements.append(beam)
                     describe(beam, [("Largura (m)", metres(b.width)), ("Altura abaixo do teto (m)", metres(b.drop)), ("Alcance", "Volume visível no teto; não avalia a estrutura")])
+                }
+                for (i, s) in (room.stairs ?? []).enumerated() {
+                    // Cada degrau desce até o de baixo. O que há sob a escada não foi medido.
+                    let blocks = s.steps.enumerated().map { k, outline in solid(outline, from: Double(max(0, k - 1)) * s.rise.value, height: Double(min(k + 1, 2)) * s.rise.value) }
+                    let type = switch s.shape { case .straight: "STRAIGHT_RUN_STAIR"; case .quarter: "QUARTER_TURN_STAIR"; case .half: "HALF_TURN_STAIR" }
+                    let stair = add("IFCSTAIR(\(guid(s.id)),$,\(text("\(room.name) escada \(i + 1)")),$,$,\(placement(place, 0, 0, 0)),\(shape(blocks)),$,.\(type).)")
+                    elements.append(stair)
+                    describe(stair, [("Espelhos", "\(s.risers)"), ("Altura do espelho (m)", metres(s.rise)), ("Piso (m)", metres(s.tread)), ("Largura (m)", metres(s.width)), ("Alcance", "Medidas digitadas; não avalia a estrutura")])
                 }
                 for p in room.electricalPoints where p.status == .confirmed {
                     guard let at = p.position(in: room) else { continue }

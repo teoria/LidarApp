@@ -69,6 +69,7 @@ extension Room {
             (b.start, b.end) = (t(b.start), t(b.end))
             return b
         }
+        room.stairs = stairs?.map { $0.transformed(by: t) }
         room.floorLevel += t.translation.z
         return room
     }

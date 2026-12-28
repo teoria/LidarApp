@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { abertura, altura, area, comprimento, contorno, corpos, cruz, direcao, distancia, escalar, exigirPronto, letra, menos, metros, niveis, numerar, passante, PONTOS, posicao, posicionado, vigas } from './modelo.js'
+import { abertura, altura, area, comprimento, contorno, corpos, cruz, degraus, direcao, distancia, escalar, exigirPronto, letra, menos, metros, niveis, numerar, passante, PONTOS, posicao, posicionado, vigas } from './modelo.js'
 
 /** Modelo em IFC4 (STEP), em metros: andares, ambientes, paredes com vãos, portas, janelas, vigas e pontos elétricos visíveis. */
 export function ifc(projeto, data = new Date()) {
@@ -27,12 +27,13 @@ export function ifc(projeto, data = new Date()) {
   const contexto = por(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${modelo},$,.MODEL_VIEW.,$)`)
   const unidades = por(`IFCUNITASSIGNMENT(${lista([['LENGTHUNIT', 'METRE'], ['AREAUNIT', 'SQUARE_METRE'], ['VOLUMEUNIT', 'CUBIC_METRE'], ['PLANEANGLEUNIT', 'RADIAN']].map(([a, b]) => por(`IFCSIUNIT(*,.${a}.,$,.${b}.)`)))})`)
   /** Prisma: contorno na base e altura. */
-  const prisma = (contorno, z, h) => {
+  const solido = (contorno, z, h) => {
     const pontos = contorno.map(p => ponto(...p)), linha = por(`IFCPOLYLINE(${lista([...pontos, pontos[0]])})`)
     const perfil = por(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${linha})`), base = por(`IFCAXIS2PLACEMENT3D(${ponto(0, 0, z)},${cima},${leste})`)
-    const solido = por(`IFCEXTRUDEDAREASOLID(${perfil},${base},${cima},${n(h)})`)
-    return por(`IFCPRODUCTDEFINITIONSHAPE($,$,(${por(`IFCSHAPEREPRESENTATION(${contexto},'Body','SweptSolid',(${solido}))`)}))`)
+    return por(`IFCEXTRUDEDAREASOLID(${perfil},${base},${cima},${n(h)})`)
   }
+  const forma3d = solidos => por(`IFCPRODUCTDEFINITIONSHAPE($,$,(${por(`IFCSHAPEREPRESENTATION(${contexto},'Body','SweptSolid',${lista(solidos)})`)}))`)
+  const prisma = (contorno, z, h) => forma3d([solido(contorno, z, h)])
   const bloco = (a, b, y0, y1, z, h) => { const [p, q] = y0 < y1 ? [y0, y1] : [y1, y0]; return prisma([[a, p], [b, p], [b, q], [a, q]], z, h) }
   const descrever = (objeto, valores) => {
     const itens = valores.map(([nome, v]) => por(`IFCPROPERTYSINGLEVALUE(${texto(nome)},$,IFCLABEL(${texto(v)}),$)`))
@@ -94,6 +95,14 @@ export function ifc(projeto, data = new Date()) {
         const viga = por(`IFCBEAM(${guid(v.id)},$,${texto(`${r.name} viga ${i + 1}`)},$,$,${lugar(chao, ...v.start, 0, direcao(v))},${bloco(0, l, -meia, meia, pd - h, h)},$,.BEAM.)`)
         elementos.push(viga)
         descrever(viga, [['Largura (m)', metros(v.width)], ['Altura abaixo do teto (m)', metros(v.drop)], ['Alcance', 'Só o que se vê abaixo do teto; não descreve a estrutura']])
+      })
+      r.stairs?.forEach((e, i) => {
+        // Cada degrau desce até o de baixo. O que há sob a escada não foi medido.
+        const h = e.rise.value, blocos = degraus(e).pisos.map((p, k) => solido(p, Math.max(0, k - 1) * h, Math.min(k + 1, 2) * h))
+        const tipo = { reta: 'STRAIGHT_RUN_STAIR', L: 'QUARTER_TURN_STAIR', U: 'HALF_TURN_STAIR' }[e.shape]
+        const escada = por(`IFCSTAIR(${guid(e.id)},$,${texto(`${r.name} escada ${i + 1}`)},$,$,${lugar(chao, 0, 0, 0)},${forma3d(blocos)},$,.${tipo}.)`)
+        elementos.push(escada)
+        descrever(escada, [['Espelhos', String(e.risers)], ['Altura do espelho (m)', metros(e.rise)], ['Piso (m)', metros(e.tread)], ['Largura (m)', metros(e.width)], ['Alcance', 'Medidas digitadas; não avalia a estrutura']])
       })
       for (const p of r.electricalPoints) {
         const onde = p.status === 'confirmado' && posicao(p, r)

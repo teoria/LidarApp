@@ -41,11 +41,11 @@ extension Room {
     }
 
     /// Lugar do nome: longe das paredes, das vigas e das portas que abrem para dentro. Com `points`, também dos pontos do teto.
-    func labelSpot(points: Bool = false) -> SIMD2<Double> {
+    func labelSpot(points: Bool = false, arriving: [Stair] = []) -> SIMD2<Double> {
         guard isClosed else { return walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, walls.count)) }
         let leaves = openings.filter { $0.swing?.inward == true }.compactMap { leaf($0, through: 0) }
         let marks = points ? electricalPoints.filter { $0.wallID == nil && $0.status != .rejected }.map { ($0.ceilingPosition, $0.ceilingPosition) } : []
-        return interiorPoint(outline.map(\.start), avoiding: drawnBeams.map { ($0.start, $0.end) } + leaves.flatMap { [($0.hinge, $0.tip), ($0.tip, $0.jamb)] } + marks)
+        return interiorPoint(outline.map(\.start), avoiding: drawnBeams.map { ($0.start, $0.end) } + ((stairs ?? []) + arriving).flatMap(\.steps).flatMap { s in s.indices.map { (s[$0], s[($0 + 1) % s.count]) } } + leaves.flatMap { [($0.hinge, $0.tip), ($0.tip, $0.jamb)] } + marks)
     }
 
     /// Viga acrescentada à mão, paralela a uma parede e de um lado a outro do cômodo. A distância vai da parede até a face mais próxima da viga.

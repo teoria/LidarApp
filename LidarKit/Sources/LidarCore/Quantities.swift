@@ -61,6 +61,7 @@ public struct Quantities: Codable, Sendable {
             for (item, n) in [("Portas", q.doors), ("Janelas", q.windows), ("Vãos", q.openings)] { lines.append("\(name);\(item);\(n);un;") }
             let beams = room.drawnBeams.filter { $0.status == .confirmed }.count
             if beams > 0 { lines.append("\(name);Vigas;\(beams);un;") }
+            for s in room.stairs ?? [] { lines.append("\(name);Degraus da escada (\(metres(s.rise)) x \(metres(s.tread)));\(s.risers);un;\(Origin.manual.rawValue)") }
             for kind in ElectricalPoint.Kind.allCases { if let n = q.points[kind] { lines.append("\(name);\(kind.name);\(n);un;") } }
         }
         return "\u{FEFF}" + lines.joined(separator: "\r\n") + "\r\n"  // a marca faz o Excel ler os acentos

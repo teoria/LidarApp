@@ -16,8 +16,9 @@ Só cálculo, testado no Mac com cômodos simulados. Nada disto aparece no app a
 - `Wall.gap` marca a parede que saiu mais baixa que as outras. A revisão sugere completar; o usuário pode dizer que ela é baixa mesmo.
 - Tentado e descartado: corrigir a deriva dentro de uma gravação por ICP, trecho por trecho. Os trechos ficavam mais coerentes entre si e mais longe das paredes do RoomPlan, com desvios de até 20 cm.
 - Andares com altura do piso medida, digitada ou deduzida (teto de baixo mais 15 cm, com asterisco).
+- `Stair`: escada reta, em L ou em U, digitada na revisão, porque o RoomPlan não a entrega de forma confiável. Sai na planta (também na do andar de cima, com DESCE), no DXF, no IFC, na planilha e no site. Curva ou em leque não são desenhadas.
 
-**Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; desenhar a escada; substituir a área repetida pelo dado melhor.
+**Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; substituir a área repetida pelo dado melhor.
 
 ## Fase 7: quantitativos e DXF
 

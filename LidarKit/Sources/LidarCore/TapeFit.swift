@@ -50,6 +50,15 @@ extension Room {
             for e in room.electricalPoints.indices where electricalPoints[e].wallID == walls[i].id && electricalPoints[e].along > old[k] / 2 { room.electricalPoints[e].along += grown }
         }
         room.beams = beams?.map { moved($0, to: room, loop) }
+        // A escada anda junto com a parede mais próxima dela, sem mudar de medida.
+        room.stairs = stairs?.map { s in
+            var s = s
+            if let i = loop.min(by: { distance(s.start, walls[$0].start, walls[$0].end) < distance(s.start, walls[$1].start, walls[$1].end) }) {
+                let n = SIMD2(-d[loop.firstIndex(of: i)!].y, d[loop.firstIndex(of: i)!].x)
+                s.start += n * simd_dot(room.walls[i].start - walls[i].start, n)
+            }
+            return s
+        }
         return room
     }
 
