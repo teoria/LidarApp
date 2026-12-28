@@ -504,7 +504,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             ]),
             HelpSection(title: "O que dá para entregar", items: [
                 HelpItem(title: "Plantas em PDF", icon: "square.split.bottomrightquarter", text: "Planta baixa, Pontos elétricos e Planta de forro."),
-                HelpItem(title: "Corte e elevações", icon: "rectangle.split.1x2", text: "O corte você posiciona na tela. As elevações, com foto da parede, saem nos documentos de cada cômodo fechado."),
+                HelpItem(title: "Corte e elevações", icon: "rectangle.split.1x2", text: "O corte você posiciona na tela. As elevações, com foto da parede, saem nos documentos de cada cômodo fechado. Em DXF saem só as linhas, sem a foto."),
                 HelpItem(title: "DXF para CAD", icon: "pencil.and.ruler", text: "Desenho em metros, para AutoCAD e parecidos."),
                 HelpItem(title: "Planilha de quantitativos", icon: "tablecells", text: "Áreas de piso, forro e parede, e metros de rodapé."),
                 HelpItem(title: "Relatório de vistoria", icon: "doc.text.image", text: "Junta as medidas, o que falta conferir, as fotos e as suas Observações."),

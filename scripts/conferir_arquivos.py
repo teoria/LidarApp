@@ -49,4 +49,9 @@ for name in ["terreo.dxf", "l-planta.dxf"]:
     assert len(drawing.modelspace().query('ARC[layer=="PORTAS"]')) == 1, "falta o arco da porta"
 drawing = ezdxf.readfile(folder / "terreo.dxf")
 assert any("Quarto" in t.dxf.text for t in drawing.modelspace().query("TEXT"))
+drawing = ezdxf.readfile(folder / "l-elevacoes.dxf")
+assert not drawing.audit().errors
+walls = drawing.modelspace().query('LINE[layer=="PAREDES" | layer=="PAREDES-DEDUZIDAS"]')
+assert len(walls) == 6 * 4, "são seis paredes, uma delas deduzida, com quatro lados cada"
+assert drawing.modelspace().query('LINE[layer=="VIGAS"]') and drawing.modelspace().query('LINE[layer=="PORTAS"]')
 print("IFC e DXF conferidos")

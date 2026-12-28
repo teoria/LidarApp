@@ -8,6 +8,6 @@ Testado no Mac com um cômodo simulado. Com foto real ainda não foi testado.
 - A folha tem uma página por parede, todas na mesma escala, com pé-direito, comprimento, cadeia de vãos, peitoril e pontos elétricos numerados. A vista é de dentro do cômodo.
 - A emissão exige revisão, como a planta. No app as elevações aparecem só como prévia.
 
-**Falta:** suavizar emendas e diferenças de exposição entre quadros, ajustar em cima de scan real; malha texturizada; elevação em DXF; paredes fora do contorno fechado.
+**Falta:** suavizar emendas e diferenças de exposição entre quadros, ajustar em cima de scan real; malha texturizada; paredes fora do contorno fechado.
 
 **Em aberto:** se o app exporta as elevações sem rede.

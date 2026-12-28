@@ -336,7 +336,7 @@ private func area(_ path: CGPath) -> Double {
     own.floors[0].rooms = [l]
     for (name, data) in try [("l-planta.pdf", FloorPlanPDF.render(project: own, room: l)), ("l-forro.pdf", FloorPlanPDF.render(project: own, room: l, sheet: .ceiling)),
                              ("l-corte.pdf", FloorPlanPDF.renderSection(project: own, room: l, cut: SectionCut(point: SIMD2(1, 0), angle: .pi / 2))),
-                             ("l-elevacoes.pdf", FloorPlanPDF.renderElevations(project: own, room: l)), ("l-planta.dxf", DXF.render(project: own, room: l)),
+                             ("l-elevacoes.pdf", FloorPlanPDF.renderElevations(project: own, room: l)), ("l-planta.dxf", DXF.render(project: own, room: l)), ("l-elevacoes.dxf", DXF.renderElevations(project: own, room: l)),
                              ("l-previa.pdf", FloorPlanPDF.render(project: own, room: pending, preview: true))] {
         try data.write(to: dir.appending(path: name))
     }
@@ -409,4 +409,17 @@ private func area(_ path: CGPath) -> Double {
     #expect(PDFDocument(data: try FloorPlanPDF.render(project: project, room: l))?.string?.contains("SOBE") == true)
     #expect(String(data: try DXF.render(project: project, room: l), encoding: .windowsCP1252)!.contains("8\r\nESCADAS"))
     #expect(Quantities.csv([l]).contains("Degraus da escada (0,18 x 0,28);9;un;manual"))
+}
+
+@Test func elevationsInDXFMirrorTheWalls() throws {
+    var l = sampleL()
+    let project = Project(name: "Casa"), wall = l.walls[0], length = wall.length.value
+    // Vão a 1 m do início da parede: de dentro, o início fica à direita.
+    l.openings = [Opening(id: UUID(), wallID: wall.id, kind: .window, center: 1, width: Measure(0.8, .measured), height: Measure(1, .measured), sill: Measure(1.1, .measured))]
+    let s = try #require(String(data: try DXF.renderElevations(project: project, room: l), encoding: .windowsCP1252))
+    let x = String(format: "%.6f", length - 1.4), y = String(format: "%.6f", 1.1)
+    #expect(s.contains("8\r\nJANELAS\r\n10\r\n\(x)\r\n20\r\n\(y)") || s.contains("11\r\n\(x)\r\n21\r\n\(y)"))
+    #expect(s.contains("ELEVAÇÃO A") && s.contains("0,80 x 1,00 / 1,10"))
+    l.reviewedAt = nil
+    #expect(throws: FloorPlanError.notReviewed) { try DXF.renderElevations(project: project, room: l) }
 }

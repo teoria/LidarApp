@@ -312,6 +312,7 @@ Antes de emitir:
 | Planta de forro | O teto, com os pontos de luz |
 | Corte | O cômodo ou a casa vistos de lado. Você escolhe por onde o corte passa |
 | Elevações das paredes | Cada parede de frente, com a foto dela. Sai nos documentos de cada cômodo fechado |
+| Elevações em DXF | As mesmas paredes em linhas, lado a lado e em metros, para CAD. Sem a foto |
 | DXF para CAD | Desenho em metros, para AutoCAD e parecidos |
 | Planilha de quantitativos | Áreas de piso, forro e parede, e metros de rodapé |
 | Relatório de vistoria | Medidas, o que falta conferir, fotos e observações |

@@ -37,6 +37,7 @@ struct DocumentsView: View {
                 Section {
                     NavigationLink { SectionView(project: project, room: room) } label: { Label("Corte", systemImage: "rectangle.split.1x2") }
                     if let room, room.isClosed { button("Elevações das paredes", "rectangle.portrait", "Elevacoes - \(room.name).pdf") { try elevations(project, room) } }
+                    if let room, room.isClosed { button("Elevações em DXF", "pencil.and.ruler", "Elevacoes - \(room.name).dxf") { try DXF.renderElevations(project: project, room: room) } }
                     button("Planilha de quantitativos", "tablecells", "Quantitativos - \(room?.name ?? project.name).csv") {
                         guard pending.isEmpty else { throw FloorPlanError.notReviewed }
                         return Data(Quantities.csv(scope).utf8)
