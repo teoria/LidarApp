@@ -56,7 +56,8 @@ extension RecordedSession {
 }
 
 /// Projeta os quadros sobre as paredes. Cada célula fica com o quadro que a viu melhor.
-/// ponytail: sem mistura entre quadros nem correção de exposição, então aparecem emendas; misturar as bordas se incomodar em scan real.
+/// Onde quadros vizinhos se encontram, as cores são igualadas e a passagem é gradual.
+/// ponytail: um ganho por quadro e canal; reflexo e sombra que mudam dentro do quadro ainda aparecem.
 public struct WallPhotographer: Sendable {
     public static let pixelsPerMetre = 200.0
     public var cell = 0.10
@@ -64,6 +65,8 @@ public struct WallPhotographer: Sendable {
     public var obstacle = 0.15
     public var maxDistance = 5.0
     public var minCosine = 0.35
+    /// Metade da faixa em que dois quadros se misturam, em metros. Tem de ser menor que meia célula.
+    public var feather = 0.03
     public var parameters: ProcessingParameters
     var drift: DriftCorrection?
     public init(parameters: ProcessingParameters = .init()) { self.parameters = parameters }
@@ -74,23 +77,61 @@ public struct WallPhotographer: Sendable {
         guard height > 0.5, height < 20 else { return [] }
         var canvases = room.outline.filter { (0.2..<50).contains($0.length.value) }.map { Canvas($0, room, height, self) }
         guard !canvases.isEmpty else { return [] }
-        let context = CIContext()
-        var last: Frame?
+        // Primeiro decide que quadro fica com cada célula, sem abrir imagem: decodificar é a parte cara.
+        var last: Frame?, count = 0
         for try await frame in source.frames() {
             try Task.checkCancellation()
-            let frame = drift?.apply(to: frame) ?? frame
-            defer { last = frame }
-            guard frame.tracking == .normal, let image = frame.image else { continue }
-            let sharpness = Self.sharpness(frame, after: last)
-            // Primeiro decide onde o quadro ganha; decodificar a imagem é a parte cara.
-            let wins = canvases.map { $0.wins(frame, sharpness, self) }
-            guard wins.contains(where: { !$0.isEmpty }) else { continue }
+            let frame = drift?.apply(to: frame) ?? frame, sharpness = Self.sharpness(frame, after: last)
+            for i in canvases.indices { canvases[i].claim(frame, count, sharpness, self) }
+            (last, count) = (frame, count + 1)
+        }
+        let owners = Set(canvases.flatMap(\.owner)).subtracting([-1])
+        guard !owners.isEmpty else { return canvases.map { $0.finished([:], self) } }
+        let context = CIContext()
+        var links: [Link] = [], index = 0
+        for try await frame in source.frames() {
+            try Task.checkCancellation()
+            defer { index += 1 }
+            guard owners.contains(index), let image = frame.image else { continue }
+            let frame = drift?.apply(to: frame) ?? frame, number = index
             autoreleasepool {
                 guard let bitmap = Bitmap(image, context) else { return }
-                for i in canvases.indices { canvases[i].paint(wins[i], frame, bitmap, self) }
+                for i in canvases.indices { links += canvases[i].paint(frame, number, bitmap, self) }
             }
         }
-        return canvases.map(\.photo)
+        let gains = Self.gains(links)
+        return canvases.map { $0.finished(gains, self) }
+    }
+
+    /// Dois quadros que viram a mesma célula: `ratio` é o logaritmo da cor de `a` sobre a de `b`.
+    fileprivate struct Link { let a: Int, b: Int, ratio: SIMD3<Double> }
+
+    /// Logaritmo de quanto cada quadro saiu mais claro que a média, por mínimos quadrados sobre as células em comum.
+    private static func gains(_ links: [Link]) -> [Int: SIMD3<Double>] {
+        let frames = Set(links.flatMap { [$0.a, $0.b] }).sorted(), n = frames.count
+        guard n > 1 else { return [:] }
+        let place = Dictionary(uniqueKeysWithValues: frames.enumerated().map { ($1, $0) })
+        var m = [Double](repeating: 0, count: n * n), v = [SIMD3<Double>](repeating: .zero, count: n)
+        for i in 0..<n { m[i * n + i] = 0.01 }  // sem isto só as diferenças teriam solução
+        for l in links {
+            let a = place[l.a]!, b = place[l.b]!
+            m[a * n + a] += 1; m[b * n + b] += 1; m[a * n + b] -= 1; m[b * n + a] -= 1
+            v[a] += l.ratio; v[b] -= l.ratio
+        }
+        // Matriz simétrica com diagonal dominante: a eliminação não precisa de troca de linhas.
+        for i in 0..<n {
+            for j in i + 1..<max(n, i + 1) where m[j * n + i] != 0 {
+                let k = m[j * n + i] / m[i * n + i]
+                for c in i..<n { m[j * n + c] -= k * m[i * n + c] }
+                v[j] -= k * v[i]
+            }
+        }
+        for i in (0..<n).reversed() {
+            for c in i + 1..<max(n, i + 1) { v[i] -= m[i * n + c] * v[c] }
+            v[i] /= m[i * n + i]
+        }
+        // Mais que o dobro não é exposição: é outra coisa na frente da parede.
+        return Dictionary(uniqueKeysWithValues: frames.indices.map { (frames[$0], simd_clamp(v[$0], SIMD3(repeating: -0.7), SIMD3(repeating: 0.7))) })
     }
 
     /// Penaliza quadro tirado em movimento, que sai borrado. 1 é parado.
@@ -134,7 +175,14 @@ private struct Canvas {
     private let floor: Double
     private let size: SIMD2<Double>  // metros
     private let columns: Int, rows: Int
+    private let across: [Share], down: [Share]
     private var best: [Double]
+    /// Número do quadro que ficou com cada célula, ou -1.
+    private(set) var owner: [Int]
+    /// Cor média de cada quadro que pintou a célula.
+    private var painted: [[(frame: Int, colour: SIMD3<Double>)]]
+    /// Soma das cores com peso, três por pixel.
+    private var sums: [Float] = []
 
     init(_ wall: Wall, _ room: Room, _ height: Double, _ p: WallPhotographer) {
         self.wall = wall
@@ -142,10 +190,13 @@ private struct Canvas {
         size = SIMD2(wall.length.value, height)
         photo = WallPhoto(wallID: wall.id, width: Int((size.x * WallPhotographer.pixelsPerMetre).rounded(.up)), height: Int((size.y * WallPhotographer.pixelsPerMetre).rounded(.up)),
                           pixels: [])
-        photo.pixels = [UInt8](repeating: 0, count: 4 * photo.width * photo.height)
         columns = Int((size.x / p.cell).rounded(.up))
         rows = Int((size.y / p.cell).rounded(.up))
+        across = Self.split(photo.width, columns, p)
+        down = Self.split(photo.height, rows, p)
         best = [Double](repeating: 0, count: columns * rows)
+        owner = [Int](repeating: -1, count: columns * rows)
+        painted = Array(repeating: [], count: columns * rows)
     }
 
     /// `x` a partir do canto esquerdo de quem olha, `y` a partir do teto.
@@ -176,29 +227,59 @@ private struct Canvas {
         }
     }
 
-    func wins(_ frame: Frame, _ sharpness: Double, _ p: WallPhotographer) -> [(cell: Int, score: Double)] {
+    /// Fica com as células que este quadro viu melhor que os anteriores.
+    mutating func claim(_ frame: Frame, _ index: Int, _ sharpness: Double, _ p: WallPhotographer) {
+        guard frame.tracking == .normal, frame.image != nil else { return }
         let camera = Camera(frame), d = wall.direction
         let inward = SIMD3(-d.y, 0, -d.x)  // normal (-dy, dx) da planta, no mundo
         let away = simd_dot(camera.position - world(0, 0), inward)
-        guard away > 0.2, away < p.maxDistance else { return [] }
-        var out: [(Int, Double)] = []
-        for r in 0..<rows {
-            for c in 0..<columns {
-                let x0 = Double(c) * p.cell, y0 = Double(r) * p.cell
-                let x1 = min(x0 + p.cell, size.x), y1 = min(y0 + p.cell, size.y)
-                let middle = world((x0 + x1) / 2, (y0 + y1) / 2), distance = simd_distance(camera.position, middle)
-                let cosine = away / distance
-                guard distance < p.maxDistance, cosine > p.minCosine else { continue }
-                // Detalhe além do que a saída guarda não conta.
-                let detail = min(1, camera.f.x * cosine / distance / WallPhotographer.pixelsPerMetre), score = detail * cosine * sharpness
-                guard score > best[r * columns + c] else { continue }
-                // A célula inteira precisa caber no quadro e estar desimpedida.
-                let samples = [(x0, y0), (x1, y0), (x0, y1), (x1, y1), ((x0 + x1) / 2, (y0 + y1) / 2)]
-                guard samples.allSatisfy({ s in camera.project(world(s.0, s.1)).map { !blocked(frame, $0.pixel, $0.depth, p) } ?? false }) else { continue }
-                out.append((r * columns + c, score))
-            }
+        guard away > 0.2, away < p.maxDistance else { return }
+        for cell in best.indices {
+            let (x, y) = area(cell, p), middle = world((x.lowerBound + x.upperBound) / 2, (y.lowerBound + y.upperBound) / 2), distance = simd_distance(camera.position, middle)
+            let cosine = away / distance
+            guard distance < p.maxDistance, cosine > p.minCosine else { continue }
+            // Detalhe além do que a saída guarda não conta.
+            let detail = min(1, camera.f.x * cosine / distance / WallPhotographer.pixelsPerMetre), score = detail * cosine * sharpness
+            guard score > best[cell], sees(cell, frame, camera, p) else { continue }
+            (best[cell], owner[cell]) = (score, index)
         }
-        return out
+    }
+
+    private func area(_ cell: Int, _ p: WallPhotographer) -> (x: ClosedRange<Double>, y: ClosedRange<Double>) {
+        let x = Double(cell % columns) * p.cell, y = Double(cell / columns) * p.cell
+        return (x...min(x + p.cell, size.x), y...min(y + p.cell, size.y))
+    }
+
+    /// A célula inteira precisa caber no quadro e estar desimpedida.
+    private func sees(_ cell: Int, _ frame: Frame, _ camera: Camera, _ p: WallPhotographer) -> Bool {
+        let (x, y) = area(cell, p), middle = ((x.lowerBound + x.upperBound) / 2, (y.lowerBound + y.upperBound) / 2)
+        return [(x.lowerBound, y.lowerBound), (x.upperBound, y.lowerBound), (x.lowerBound, y.upperBound), (x.upperBound, y.upperBound), middle].allSatisfy { s in
+            camera.project(world(s.0, s.1)).map { !blocked(frame, $0.pixel, $0.depth, p) } ?? false
+        }
+    }
+
+    /// Em cada coluna ou linha de pixels: a célula dona, a vizinha mais próxima e quanto a dona pesa. Longe da borda, pesa 1.
+    private typealias Share = (own: Int, next: Int, weight: Double)
+    private static func split(_ pixels: Int, _ count: Int, _ p: WallPhotographer) -> [Share] {
+        (0..<pixels).map { i in
+            let s = (Double(i) + 0.5) / WallPhotographer.pixelsPerMetre / p.cell, own = min(count - 1, Int(s)), into = s - Double(own), reach = p.feather / p.cell
+            let (next, gap) = into < 0.5 ? (own - 1, into) : (own + 1, 1 - into)
+            return (0..<count).contains(next) && gap < reach ? (own, next, 0.5 + 0.5 * gap / reach) : (own, own, 1)
+        }
+    }
+
+    /// Média de `value` entre a célula do pixel e as vizinhas mais próximas.
+    @inline(__always) private func mix(_ x: Int, _ y: Int, _ value: (Int) -> SIMD3<Double>) -> SIMD3<Double> {
+        let a = across[x], d = down[y], top = d.own * columns, side = d.next * columns
+        if a.weight == 1, d.weight == 1 { return value(top + a.own) }
+        return (value(top + a.own) * a.weight + value(top + a.next) * (1 - a.weight)) * d.weight
+            + (value(side + a.own) * a.weight + value(side + a.next) * (1 - a.weight)) * (1 - d.weight)
+    }
+
+    private func pixels(of cell: Int, _ p: WallPhotographer) -> (x: Range<Int>, y: Range<Int>) {
+        let side = p.cell * WallPhotographer.pixelsPerMetre, c = Double(cell % columns), r = Double(cell / columns)
+        func range(_ i: Double, _ limit: Int) -> Range<Int> { let a = min(limit, Int((i * side).rounded())); return a..<max(a, min(limit, Int(((i + 1) * side).rounded()))) }
+        return (range(c, photo.width), range(r, photo.height))
     }
 
     private func blocked(_ frame: Frame, _ pixel: SIMD2<Double>, _ expected: Double, _ p: WallPhotographer) -> Bool {
@@ -210,37 +291,74 @@ private struct Canvas {
         return Double(depth.values[i] * p.parameters.depthScale) < expected - p.obstacle
     }
 
-    mutating func paint(_ wins: [(cell: Int, score: Double)], _ frame: Frame, _ image: Bitmap, _ p: WallPhotographer) {
-        guard !wins.isEmpty else { return }
-        let camera = Camera(frame), k = WallPhotographer.pixelsPerMetre, w = photo.width, h = photo.height
+    /// Pinta as células do quadro e a borda das vizinhas que ele também vê. Devolve a comparação com quem já pintou as mesmas células.
+    mutating func paint(_ frame: Frame, _ index: Int, _ image: Bitmap, _ p: WallPhotographer) -> [WallPhotographer.Link] {
+        var cells = Set<Int>()
+        for (cell, o) in owner.enumerated() where o == index {
+            let c = cell % columns, r = cell / columns
+            for y in max(0, r - 1)...min(rows - 1, r + 1) { for x in max(0, c - 1)...min(columns - 1, c + 1) { cells.insert(y * columns + x) } }
+        }
+        guard !cells.isEmpty else { return [] }
+        if sums.isEmpty { sums = [Float](repeating: 0, count: 3 * photo.width * photo.height) }
+        let camera = Camera(frame), k = WallPhotographer.pixelsPerMetre, width = photo.width
         let scale = SIMD2(Double(image.width) / camera.size.x, Double(image.height) / camera.size.y)
-        var pixels: [UInt8] = []
-        swap(&pixels, &photo.pixels)  // evita copiar a imagem inteira a cada quadro
-        pixels.withUnsafeMutableBufferPointer { out in
+        var links: [WallPhotographer.Link] = []
+        // Célula sem dono fica vazia: ninguém a viu inteira e desimpedida.
+        for cell in cells.sorted() where owner[cell] == index || (owner[cell] >= 0 && sees(cell, frame, camera, p)) {
+            let area = pixels(of: cell, p)
+            var total = SIMD3<Double>(), count = 0.0
             image.bytes.withUnsafeBufferPointer { source in
-                for (cell, score) in wins {
-                    best[cell] = score
-                    let c = cell % columns, r = cell / columns
-                    for y in Int((Double(r) * p.cell * k).rounded())..<min(h, Int((Double(r + 1) * p.cell * k).rounded())) {
-                        for x in Int((Double(c) * p.cell * k).rounded())..<min(w, Int((Double(c + 1) * p.cell * k).rounded())) {
-                            guard let q = camera.project(world((Double(x) + 0.5) / k, (Double(y) + 0.5) / k)) else { continue }
-                            // Bilinear entre centros de pixel.
-                            let s = q.pixel * scale - 0.5
-                            let u = min(max(s.x, 0), Double(image.width - 1)), v = min(max(s.y, 0), Double(image.height - 1))
-                            let u0 = Int(u), v0 = Int(v), u1 = min(u0 + 1, image.width - 1), v1 = min(v0 + 1, image.height - 1)
-                            let a = u - Double(u0), b = v - Double(v0), o = 4 * (y * w + x)
-                            for channel in 0..<3 {
-                                func at(_ i: Int, _ j: Int) -> Double { Double(source[4 * (j * image.width + i) + channel]) }
-                                let value = (at(u0, v0) * (1 - a) + at(u1, v0) * a) * (1 - b) + (at(u0, v1) * (1 - a) + at(u1, v1) * a) * b
-                                out[o + channel] = UInt8(value.rounded())
-                            }
-                            out[o + 3] = 255
-                        }
+                for y in area.y {
+                    for x in area.x {
+                        guard let q = camera.project(world((Double(x) + 0.5) / k, (Double(y) + 0.5) / k)) else { continue }
+                        // Bilinear entre centros de pixel.
+                        let s = q.pixel * scale - 0.5
+                        let u = min(max(s.x, 0), Double(image.width - 1)), v = min(max(s.y, 0), Double(image.height - 1))
+                        let u0 = Int(u), v0 = Int(v), u1 = min(u0 + 1, image.width - 1), v1 = min(v0 + 1, image.height - 1)
+                        let a = u - Double(u0), b = v - Double(v0)
+                        func at(_ i: Int, _ j: Int) -> SIMD3<Double> { let o = 4 * (j * image.width + i); return SIMD3(Double(source[o]), Double(source[o + 1]), Double(source[o + 2])) }
+                        let colour = (at(u0, v0) * (1 - a) + at(u1, v0) * a) * (1 - b) + (at(u0, v1) * (1 - a) + at(u1, v1) * a) * b
+                        total += colour
+                        count += 1
+                        let weight = mix(x, y) { owner[$0] == index ? .one : .zero }.x
+                        guard weight > 0 else { continue }
+                        for channel in 0..<3 { sums[3 * (y * width + x) + channel] += Float(colour[channel] * weight) }
                     }
                 }
             }
+            guard count > 0 else { continue }
+            let mean = total / count
+            // Estourado ou preto, a cor não diz mais a exposição.
+            func usable(_ c: SIMD3<Double>) -> Bool { c.min() > 8 && c.max() < 245 }
+            if usable(mean) {
+                for other in painted[cell] where usable(other.colour) {
+                    links.append(.init(a: index, b: other.frame, ratio: SIMD3(log(mean.x / other.colour.x), log(mean.y / other.colour.y), log(mean.z / other.colour.z))))
+                }
+            }
+            painted[cell].append((index, mean))
         }
-        swap(&pixels, &photo.pixels)
-        photo.seen = Double(best.count { $0 > 0 }) / Double(best.count)
+        return links
+    }
+
+    /// Divide cada pixel pela exposição misturada dos quadros que o pintaram.
+    func finished(_ gains: [Int: SIMD3<Double>], _ p: WallPhotographer) -> WallPhoto {
+        var photo = photo
+        photo.pixels = [UInt8](repeating: 0, count: 4 * photo.width * photo.height)
+        guard !sums.isEmpty else { return photo }
+        for cell in painted.indices where !painted[cell].isEmpty {
+            let exposure = Dictionary(uniqueKeysWithValues: painted[cell].map { q in (q.frame, gains[q.frame].map { SIMD3(exp($0.x), exp($0.y), exp($0.z)) } ?? SIMD3(repeating: 1)) })
+            let area = pixels(of: cell, p)
+            for y in area.y {
+                for x in area.x {
+                    let light = mix(x, y) { exposure[owner[$0]] ?? .zero }
+                    guard light.min() > 0 else { continue }
+                    let i = y * photo.width + x
+                    for channel in 0..<3 { photo.pixels[4 * i + channel] = UInt8(min(255, max(0, Double(sums[3 * i + channel]) / light[channel])).rounded()) }
+                    photo.pixels[4 * i + 3] = 255
+                }
+            }
+        }
+        photo.seen = Double(painted.indices.count { c in painted[c].contains { $0.frame == owner[c] } }) / Double(painted.count)
+        return photo
     }
 }

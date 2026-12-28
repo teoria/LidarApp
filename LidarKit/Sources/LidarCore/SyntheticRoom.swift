@@ -21,6 +21,8 @@ public struct SyntheticRoom: FrameSource {
     public var cabinet = false
     /// Viga de 20 cm de largura por 30 de altura, atravessando o cômodo com o eixo neste y da planta.
     public var beam: Double?
+    /// Exposição da câmera em cada ponto de visada: multiplica as cores. Vazio, é sempre 1.
+    public var exposure: [Double] = []
     /// Segundos entre um ponto de visada e o próximo.
     public var pause = 0.0
     /// Quanto o aparelho erra a própria posição a partir de cada ponto de visada. Os dados chegam deslocados disso.
@@ -101,11 +103,11 @@ public struct SyntheticRoom: FrameSource {
         return Frame(timestamp: Double(index) / 5 + Double(stop) * pause, pose: simd_float4x4(columns: (f(right, 0), f(up, 0), f(-forward, 0), f(origin + SIMD3(error.x, 0, -error.y), 1))),
                      intrinsics: simd_float3x3(columns: (SIMD3(focus, 0, 0), SIMD3(0, focus, 0), SIMD3(Float(wide) / 2, Float(high) / 2, 1))),
                      imageSize: SIMD2(wide, high), tracking: .normal, depth: .init(width: w, height: h, values: values, confidence: confidence),
-                     image: imageScale > 0 ? picture(origin, forward, right, up, wide, high, focal * Double(s)).map { .pixels($0) } : nil)
+                     image: imageScale > 0 ? picture(origin, forward, right, up, wide, high, focal * Double(s), exposure.indices.contains(stop) ? exposure[stop] : 1).map { .pixels($0) } : nil)
     }
 
     private func picture(_ o: SIMD3<Double>, _ forward: SIMD3<Double>, _ right: SIMD3<Double>, _ up: SIMD3<Double>,
-                         _ w: Int, _ h: Int, _ focal: Double) -> CVPixelBuffer? {
+                         _ w: Int, _ h: Int, _ focal: Double, _ gain: Double) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
         guard let buffer else { return nil }
@@ -117,9 +119,9 @@ public struct SyntheticRoom: FrameSource {
                 let ray = forward + right * ((Double(u) + 0.5 - Double(w) / 2) / focal) - up * ((Double(v) + 0.5 - Double(h) / 2) / focal)
                 let at = hit(o, ray), c = color(wall: at.wall, along: at.along, y: at.y)
                 let p = base + v * stride + 4 * u
-                p.storeBytes(of: c.z, toByteOffset: 0, as: UInt8.self)
-                p.storeBytes(of: c.y, toByteOffset: 1, as: UInt8.self)
-                p.storeBytes(of: c.x, toByteOffset: 2, as: UInt8.self)
+                p.storeBytes(of: UInt8(min(255, Double(c.z) * gain)), toByteOffset: 0, as: UInt8.self)
+                p.storeBytes(of: UInt8(min(255, Double(c.y) * gain)), toByteOffset: 1, as: UInt8.self)
+                p.storeBytes(of: UInt8(min(255, Double(c.x) * gain)), toByteOffset: 2, as: UInt8.self)
                 p.storeBytes(of: 255, toByteOffset: 3, as: UInt8.self)
             }
         }

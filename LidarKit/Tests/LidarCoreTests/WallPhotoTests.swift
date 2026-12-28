@@ -64,3 +64,26 @@ private func sample(_ photo: WallPhoto, along: Double, y: Double, _ wall: Wall, 
     let pdf = try #require(CGDataProvider(data: data as CFData).flatMap(CGPDFDocument.init))
     #expect(pdf.numberOfPages == 6)
 }
+
+/// Quadros com exposições diferentes não podem deixar degraus de cor na parede.
+@Test func wallPhotoEvensOutExposure() async throws {
+    var s = SyntheticRoom()
+    s.imageScale = 4
+    s.exposure = [1, 0.7, 0.85]
+    let room = try await RoomProcessor().process(s.scan, frames: s, name: "Sala")
+    for photo in try await WallPhotographer().photograph(room, frames: s) {
+        let wall = try #require(room.walls.first { $0.id == photo.wallID })
+        let i = try #require(s.corners.indices.min { simd_distance(s.corners[$0], wall.start) < simd_distance(s.corners[$1], wall.start) })
+        // Quanto a foto está mais clara ou escura que a parede, no centro de cada azulejo.
+        var gains: [Double] = []
+        for along in stride(from: 0.15, to: wall.length.value - 0.1, by: 0.3) {
+            for y in stride(from: 0.15, to: 2.6, by: 0.3) {
+                guard let c = sample(photo, along: along, y: y, wall, room.ceilingHeight.value) else { continue }
+                gains.append(c.y / Double(s.color(wall: i, along: along, y: y).y))
+            }
+        }
+        gains.sort()
+        let middle = gains[gains.count / 2], spread = (gains[gains.count * 9 / 10] - gains[gains.count / 10]) / middle
+        #expect(spread < 0.05 && (0.65...1.05).contains(middle), "parede \(i): \(spread), \(middle)")
+    }
+}
