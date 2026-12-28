@@ -82,6 +82,7 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | A revisão abre num índice de partes, cada uma com o resumo e o que falta | Um formulário só, comprido | Era preciso rolar por tudo para achar uma porta ou uma viga | `part(...)`, em `App/ReviewView.swift` |
 | O projeto mostra o próximo passo | Deixar a pessoa descobrir | Escanear, revisar, juntar e entregar têm ordem | `next(_:)`, em `App/ProjectsView.swift` |
 | O que foi digitado é salvo ao sair de cada parte | Botão Salvar | Na obra, ninguém lembra de fechar o teclado | `save()`, na revisão |
+| O 3D é montado das medidas já revisadas (`Solids.swift`), com o SceneKit do iOS | Mostrar o modelo cru do RoomPlan | Assim o 3D bate com a planta e com o que você corrigiu | "Ver em 3D", em `App/ModelView.swift` |
 | A miniatura da planta na revisão sai sem o carimbo | A folha inteira | As cotas ficam legíveis. Ao tocar, abre a folha completa | `drawingOnly` |
 
 ## Como o trabalho foi feito

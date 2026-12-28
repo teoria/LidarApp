@@ -465,6 +465,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "Espessura da parede", icon: "rectangle.split.2x1", text: "O LiDAR só vê a face de dentro. Sem outra informação, o app usa 15 cm. Meça na lateral da porta e corrija se for diferente."),
             ]),
             HelpSection(title: "Andares e escada", items: [
+                HelpItem(title: "Ver em 3D", icon: "cube", text: "No projeto ou na revisão, toque em Ver em 3D. Arraste para girar e use dois dedos para aproximar. No botão de cima, escolha o andar ou o cômodo. Paredes baixas mostra o lado de dentro."),
                 HelpItem(title: "Outro andar", icon: "square.stack.3d.up", text: "Toque em Acrescentar andar e escolha o andar ao preparar o scan."),
                 HelpItem(title: "Pela escada", icon: "stairs", text: "Use Partir de com um cômodo do andar de baixo, suba com a câmera livre e toque em Começar aqui. Assim a altura entre os andares é medida. Sem isso, ela é deduzida e leva asterisco."),
                 HelpItem(title: "Desenhar a escada", icon: "ruler", text: "O scan não mede degraus. Meça com a trena e digite na revisão.", steps: [

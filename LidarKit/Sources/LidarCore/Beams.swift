@@ -41,7 +41,7 @@ extension Room {
     }
 
     /// Lugar do nome: longe das paredes, das vigas e das portas que abrem para dentro. Com `points`, também dos pontos do teto.
-    func labelSpot(points: Bool = false, arriving: [Stair] = []) -> SIMD2<Double> {
+    public func labelSpot(points: Bool = false, arriving: [Stair] = []) -> SIMD2<Double> {
         guard isClosed else { return walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, walls.count)) }
         let leaves = openings.filter { $0.swing?.inward == true }.compactMap { leaf($0, through: 0) }
         let marks = points ? electricalPoints.filter { $0.wallID == nil && $0.status != .rejected }.map { ($0.ceilingPosition, $0.ceilingPosition) } : []

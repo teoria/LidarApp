@@ -451,3 +451,31 @@ private func area(_ path: CGPath) -> Double {
     project.bringBack(old)
     #expect(project.floors[0].placedRooms.count == area && project.floors[0].repeats.count == 1)
 }
+
+private func volume(_ solids: [Solid], _ kind: Solid.Kind) -> Double { solids.filter { $0.kind == kind }.reduce(0) { $0 + abs(signedArea($1.outline)) * $1.height } }
+
+@Test func solidsMatchThePlan() {
+    // As paredes em 3D são a planta vezes o pé-direito, menos a porta e a janela.
+    let room = sampleL(), all = solids([room]), plan = wallBodies([room])[0].reduce(0) { $0 + abs(signedArea($1.footprint)) }
+    let gaps = room.openings.reduce(0) { $0 + $1.width.value * $1.height.value * Wall.standardThickness }
+    #expect(abs(volume(all, .wall) - (plan * 2.7 - gaps)) < 1e-6)
+    #expect(all.filter { $0.kind == .door }.count == 1 && all.filter { $0.kind == .window }.count == 1 && all.filter { $0.kind == .beam }.count == 2)
+    #expect(abs(volume(all, .floor) - (room.area!.value + 0.8 * Wall.standardThickness) * 0.05) < 1e-6)
+    // Cortado, nada passa da altura pedida, e as vigas somem.
+    let low = solids([room], cut: 1.2)
+    #expect(low.allSatisfy { $0.base + $0.height < 1.2 + 1e-9 } && !low.contains { $0.kind == .beam })
+}
+
+@Test func sharedWallIsOpenOnBothSides() throws {
+    // Só a sala viu a porta: a metade da parede que é do quarto também abre.
+    let rooms = sampleBuilding().floors[0].placedRooms, door = try #require(rooms[0].openings.first { $0.kind == .door })
+    var blind = rooms
+    blind[1].openings.removeAll { $0.kind == .door }
+    let w = try #require(rooms[0].walls.first { $0.id == door.wallID }), out = -rooms[0].inward(w), p = w.start + w.direction * door.center
+    func filled(_ s: [Solid]) -> Bool {
+        s.contains { s in s.kind == .wall && s.base < 1 && s.base + s.height > 1 && [0.03, 0.12].contains { contains(s.outline, p + out * $0) } }
+    }
+    #expect(!filled(solids(rooms)) && !filled(solids(blind)))
+    blind[0].openings.removeAll { $0.kind == .door }
+    #expect(filled(solids(blind)))
+}

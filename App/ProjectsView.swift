@@ -110,6 +110,9 @@ struct ProjectView: View {
                         .padding(.vertical, 6)
                     }
                     next(project)
+                    if !project.portrait.isEmpty {
+                        NavigationLink { ModelView(project: project) } label: { TileRow(icon: "cube.fill", title: "Ver em 3D", detail: "Gire e aproxime a planta com os dedos") }
+                    }
                 }
                 ForEach(Array(zip(project.floors, project.levels)), id: \.0.id) { floor, level in
                     FloorSection(project: project, floor: floor, level: level, moving: { room, target in move(room, to: target) }, deleting: { deleting = $0 })

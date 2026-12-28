@@ -269,6 +269,10 @@ Assim a altura entre os andares é medida. Sem isso, o app deduz: teto de baixo 
 
 Ela aparece na planta, no DXF, no IFC e na planilha. Na planta do andar de cima sai com a palavra DESCE. Escada curva ou com degraus em leque não é desenhada: anote em **Observações**.
 
+### Ver em 3D
+
+No projeto ou na revisão do cômodo, toque em **Ver em 3D**. Arraste para girar e use dois dedos para aproximar. No botão de cima, escolha um andar, todos os andares ou um cômodo. **Paredes baixas** corta tudo a 1,20 m, para ver por dentro. **De cima** mostra como na planta. Viga em laranja ainda espera a sua confirmação. O teto não aparece.
+
 ## 6. Pontos elétricos e o que o app não mostra
 
 1. No scan, chegue perto, ponha a cruz do centro no ponto e toque em **Marcar ponto**. Escolha o tipo.

@@ -63,6 +63,9 @@ struct ReviewView: View {
                     .lineLimit(2...8)
             }
             Section("Ver e entregar") {
+                if let project = library.project(projectID), !room.walls.isEmpty {
+                    NavigationLink { ModelView(project: project, room: room) } label: { TileRow(icon: "cube.fill", title: "Ver em 3D", detail: "Paredes, portas, janelas, vigas e escada") }
+                }
                 if room.isClosed {
                     NavigationLink { ElevationsView(projectID: projectID, room: room) } label: { TileRow(icon: "photo.on.rectangle.angled.fill", title: "Elevações das paredes", detail: "Cada parede de frente, com foto") }
                 }
