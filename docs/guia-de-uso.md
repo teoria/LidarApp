@@ -20,7 +20,7 @@ O app mede cômodos com o LiDAR do iPhone Pro (12 Pro ou mais novo) ou do iPad P
 3. Toque em **Escanear cômodo**. Escolha o nome e leia a lista **Antes de começar**.
 4. Toque em **Começar** e dê a volta no cômodo, devagar.
 5. Volte ao ponto de partida e toque em **Finalizar**. O app mostra “Medindo as paredes…” e abre a revisão.
-6. Na revisão, leia as **Pendências**, confira algumas paredes com a trena e corrija portas e janelas.
+6. Na revisão, leia as **Pendências** e abra cada parte de **Conferir**: paredes e trena, portas e janelas, teto e vigas, pontos elétricos. O texto em laranja mostra o que falta responder.
 7. Toque em **Concluir revisão**. Para a planta em PDF, toque em **Exportar PDF**.
 
 **As linhas brancas são só um esboço.** Durante o scan, o iPhone desenha linhas brancas sobre as paredes. Elas servem para guiar você. A medida final é calculada depois de Finalizar, com a profundidade do LiDAR. Por isso, não se preocupe se uma linha parecer um pouco fora do lugar.
@@ -90,7 +90,7 @@ A maior diferença não vem do LiDAR. Ela vem de o iPhone perder um pouco a posi
 
 ### Medir com a trena
 
-Meça de canto a canto, **acima do rodapé**. O rodapé muda a medida em até 1 cm, e o app mede a parede acima dele. Digite o valor na lista de paredes da revisão. O app mostra o erro médio e o maior erro.
+Meça de canto a canto, **acima do rodapé**. O rodapé muda a medida em até 1 cm, e o app mede a parede acima dele. Na revisão, abra **Paredes e trena** e digite o valor. O app mostra a diferença de cada parede, o erro médio e o maior erro.
 
 ### Onde o LiDAR falha
 
@@ -121,7 +121,7 @@ Nem sempre é preciso escanear de novo. Escolha primeiro o caminho:
 |---|---|
 | **O cômodo não fechou.** A planta sai sem área, com o aviso nas Pendências. | Veja na planta onde falta parede e use Continuar gravação nesse trecho. |
 | **O app criou uma parede para fechar o cômodo.** O aviso diz “Falta a parede…”. | Ela é deduzida e tem asterisco. Confira com a trena ou continue a gravação. |
-| **Uma parede foi pouco vista.** A lista “Quanto foi visto” mostra a porcentagem. | Se havia um móvel na frente, é normal: confira com a trena. Se você não passou por ela, continue a gravação. |
+| **Uma parede foi pouco vista.** Na revisão, “Quanto foi visto” mostra a porcentagem. | Se havia um móvel na frente, é normal: confira com a trena. Se você não passou por ela, continue a gravação. |
 | **Uma parede saiu fora do lugar.** | Meça com a trena. Diferença de poucos centímetros: Ajustar a planta pela trena. Diferença grande ou parede torta: refaça do zero. Vidro ou espelho: só a trena resolve. |
 | **Uma parede saiu mais baixa que as outras.** | Em Sugestões de ajuste, toque em Completar. Se é meia-parede ou teto rebaixado, toque em É baixa mesmo. Desfazer volta atrás. |
 | **Duas paredes de frente não ficaram paralelas.** | Leia abaixo “Conferência das paredes”. |
@@ -198,13 +198,13 @@ Quando o LiDAR vê bem as bordas de uma porta ou janela, a medida sai como medid
 ### Teto
 
 - O **pé-direito** vai do piso até o teto plano.
-- A **moldura** não entra no pé-direito. Informe a altura dela em **Moldura do teto**.
+- A **moldura** não entra no pé-direito. Na revisão, abra **Teto e vigas** e informe a altura dela em **Moldura do teto**.
 - Com **gesso**, ligue **Teto com gesso**. O LiDAR vê o gesso, e não a laje. Meça a distância até a laje por uma abertura, como a de um spot, ou deixe em branco.
 - Se pouco do teto foi visto, continue a gravação apontando para cima junto com a parede.
 
 ### Vigas
 
-O app procura faixas do teto mais baixas que o resto e pergunta se estão certas. Confirme ou descarte cada uma. Só a viga confirmada entra na entrega. Se ela não apareceu, toque em **Acrescentar viga** e digite as medidas. Ou continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede.
+O app procura faixas do teto mais baixas que o resto e pergunta se estão certas, em **Teto e vigas**, na revisão. Confirme ou descarte cada uma. Só a viga confirmada entra na entrega. Se ela não apareceu, toque em **Acrescentar viga** e digite as medidas. Ou continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede.
 
 O app não sabe se a viga sustenta a casa. Isso quem diz é um engenheiro ou arquiteto.
 
@@ -260,7 +260,7 @@ Um cômodo escaneado sem Partir de precisa ser posicionado à mão. Abra **Plant
 
 Assim a altura entre os andares é medida. Sem isso, o app deduz: teto de baixo mais 15 cm, com asterisco. Você também pode digitar a altura do piso.
 
-**Desenhar a escada.** O scan não mede degraus. Meça com a trena e, na revisão do cômodo de onde ela sobe, toque em **Acrescentar escada**.
+**Desenhar a escada.** O scan não mede degraus. Meça com a trena e, na revisão do cômodo de onde ela sobe, abra **Escada** e toque em **Acrescentar escada**.
 
 1. Escolha o formato: reta, em L ou em U, as duas últimas com patamar.
 2. Conte os espelhos, que são as partes de pé dos degraus, inclusive o último, que já chega no andar de cima.
@@ -289,8 +289,8 @@ O app **não** mostra:
 |---|---|
 | `*` | O valor foi deduzido. Confira no local antes de usar. |
 | Laranja | Pede atenção: uma pendência, um ponto a confirmar ou uma ponta aberta no mapa do scan. |
-| Erro médio em verde | Até 2 cm de diferença para a trena. |
-| Erro médio em vermelho | Mais de 2 cm. |
+| Diferença em verde | Até 2 cm entre o app e a trena. |
+| Diferença em laranja | Mais de 2 cm entre o app e a trena. |
 
 | De onde veio a medida | O que quer dizer |
 |---|---|

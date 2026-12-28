@@ -22,7 +22,7 @@ private struct HelpList: View {
         List {
             if query.isEmpty {
                 if let video {
-                    NavigationLink { TutorialVideo(url: video) } label: { Label("Tutorial em vídeo", systemImage: "play.rectangle") }
+                    NavigationLink { TutorialVideo(url: video) } label: { IconRow(icon: "play.fill") { Text("Tutorial em vídeo").font(.headline); Text("Do cômodo à planta, passo a passo").font(.subheadline).foregroundStyle(.secondary) } }
                 }
                 ForEach(HelpTopic.allCases) { topic in
                     NavigationLink { HelpTopicView(topic: topic) } label: {
@@ -32,6 +32,7 @@ private struct HelpList: View {
                         }
                     }
                 }
+                Section {} footer: { Text("Versão \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")") }
             } else {
                 ForEach(found, id: \.0) { topic, items in
                     Section(topic.title) {
@@ -103,7 +104,7 @@ private struct IconRow<Content: View>: View {
 
     var body: some View {
         let text = VStack(alignment: .leading, spacing: 4) { content }
-        if icon.isEmpty || size.isAccessibilitySize { text } else { Label { text } icon: { Image(systemName: icon) } }
+        if icon.isEmpty || size.isAccessibilitySize { text } else { HStack(alignment: .top, spacing: 14) { IconTile(icon: icon); text }.padding(.vertical, 3) }
     }
 }
 
@@ -334,7 +335,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "Crie o projeto", icon: "1.circle", text: "Na tela Projetos, toque em Novo projeto e dê um nome."),
                 HelpItem(title: "Prepare o scan", icon: "2.circle", text: "Toque em Escanear cômodo, escolha o nome e toque em Começar."),
                 HelpItem(title: "Dê a volta no cômodo", icon: "3.circle", text: "Ande devagar, com o iPhone virado para as paredes, e termine onde começou. Depois toque em Finalizar."),
-                HelpItem(title: "Revise", icon: "4.circle", text: "Leia as Pendências, confira duas ou três paredes com a trena e corrija portas e janelas."),
+                HelpItem(title: "Revise", icon: "4.circle", text: "Leia as Pendências e abra cada parte de Conferir: paredes, portas, teto e pontos elétricos. Texto em laranja mostra o que falta responder."),
                 HelpItem(title: "Emita a planta", icon: "5.circle", text: "Toque em Concluir revisão e depois em Exportar PDF. Os outros desenhos ficam em Documentos."),
             ]),
             HelpSection(title: "Bom saber", items: [
@@ -368,7 +369,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
         case .praticas: [
             HelpSection(title: "Faça", items: [
                 HelpItem(title: "Termine onde começou", icon: "arrow.triangle.capsulepath", text: "O iPhone perde um pouco a posição enquanto anda. Rever o começo ajuda a corrigir."),
-                HelpItem(title: "Confira com a trena", icon: "ruler", text: "Meça de canto a canto, acima do rodapé, e digite o valor na revisão. O app mostra o erro médio."),
+                HelpItem(title: "Confira com a trena", icon: "ruler", text: "Meça de canto a canto, acima do rodapé, e digite o valor em Paredes e trena, na revisão. O app mostra a diferença de cada parede."),
                 HelpItem(title: "Meça acima do rodapé", icon: "arrow.up.to.line", text: "O rodapé muda a medida em até 1 cm. O app mede a parede acima dele, então faça igual com a trena."),
                 HelpItem(title: "Revise ainda no local", icon: "mappin.and.ellipse", text: "É mais fácil completar o que faltou antes de sair, com a mesma luz."),
             ]),
@@ -394,11 +395,11 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "O cômodo não fechou", text: "A planta sai sem área e com o aviso nas Pendências.", steps: [
                     "Veja na planta onde falta parede.", "Toque em Continuar gravação e escaneie esse trecho.",
                     "Se o app criou a parede que faltava, ela tem asterisco. Confira com a trena."]),
-                HelpItem(title: "Uma parede foi pouco vista", text: "A lista Quanto foi visto mostra a porcentagem de cada uma.", steps: [
+                HelpItem(title: "Uma parede foi pouco vista", text: "Na revisão, Quanto foi visto mostra a porcentagem de cada uma.", steps: [
                     "Se havia um móvel na frente, é normal. Confira a parede com a trena e siga.",
                     "Se faltou passar por ela, toque em Continuar gravação."]),
                 HelpItem(title: "Uma parede saiu fora do lugar", steps: [
-                    "Meça com a trena, de canto a canto, e digite na lista de paredes.",
+                    "Meça com a trena, de canto a canto, e digite em Paredes e trena.",
                     "Diferença de poucos centímetros: toque em Ajustar a planta pela trena.",
                     "Diferença grande, ou parede torta: refaça o cômodo do zero.",
                     "Se é vidro ou espelho, escanear de novo não resolve. Use a trena."]),
@@ -409,21 +410,21 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                     "Meça a distância entre as duas paredes nas duas pontas.",
                     "Se a trena também der diferente, a parede é torta mesmo. Deixe como está.",
                     "Se a trena der igual, o iPhone perdeu a posição. Refaça o cômodo, mais devagar."]),
-                HelpItem(title: "Porta ou janela errada", text: "Corrija em Portas e janelas, no fim da revisão.", steps: [
+                HelpItem(title: "Porta ou janela errada", text: "Na revisão, abra Portas e janelas.", steps: [
                     "Troque o tipo: Porta, Janela ou Vão.", "Digite a largura, a altura e o peitoril medidos com a trena.",
                     "Para apagar a que não existe, arraste a linha para a esquerda.",
                     "Se faltou uma, toque em Continuar gravação e mire nela de frente.",
                     "O LiDAR não vê para que lado a porta abre. Quem informa é você."]),
                 HelpItem(title: "Pé-direito errado", steps: [
-                    "Digite a altura certa em Pé-direito. Ele vai até o teto plano.",
+                    "Na revisão, abra Teto e vigas e digite a altura certa em Pé-direito. Ele vai até o teto plano.",
                     "Tem moldura? Informe em Moldura do teto. Ela não entra no pé-direito.",
                     "Tem gesso? Ligue Teto com gesso. O LiDAR não vê a laje, então digite a distância até ela, se souber.",
                     "Se pouco do teto foi visto, continue a gravação apontando para cima junto com a parede."]),
-                HelpItem(title: "Viga que falta ou que não existe", text: "O app procura faixas mais baixas no teto e pergunta se estão certas.", steps: [
+                HelpItem(title: "Viga que falta ou que não existe", text: "O app procura faixas mais baixas no teto e pergunta se estão certas. Elas ficam em Teto e vigas, na revisão.", steps: [
                     "Confirme a que existe e descarte a que não existe. Só a confirmada entra na entrega.",
                     "Se a viga não apareceu, toque em Acrescentar viga e digite as medidas. Ou continue a gravação e mostre a parte de baixo e os lados dela, junto com a parede."]),
                 HelpItem(title: "A medida não bate com a trena", steps: [
-                    "Meça de canto a canto, acima do rodapé.", "Digite na lista de paredes. Isso só confere, não muda a planta.",
+                    "Meça de canto a canto, acima do rodapé.", "Digite em Paredes e trena, na revisão. Isso só confere, não muda a planta.",
                     "Toque em Ajustar a planta pela trena. As vizinhas acompanham e os ângulos ficam.",
                     "Para desfazer, apague os números da trena e toque em Medir de novo. Continuar gravação também desfaz: ajuste outra vez no fim."]),
                 HelpItem(title: "O scan foi interrompido", text: "Ligação, bateria, ou você tocou em Sair.", steps: [
@@ -467,7 +468,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                 HelpItem(title: "Outro andar", icon: "square.stack.3d.up", text: "Toque em Acrescentar andar e escolha o andar ao preparar o scan."),
                 HelpItem(title: "Pela escada", icon: "stairs", text: "Use Partir de com um cômodo do andar de baixo, suba com a câmera livre e toque em Começar aqui. Assim a altura entre os andares é medida. Sem isso, ela é deduzida e leva asterisco."),
                 HelpItem(title: "Desenhar a escada", icon: "ruler", text: "O scan não mede degraus. Meça com a trena e digite na revisão.", steps: [
-                    "Na revisão do cômodo de onde ela sobe, toque em Acrescentar escada.", "Escolha o formato: reta, em L ou em U.",
+                    "Na revisão do cômodo de onde ela sobe, abra Escada e toque em Acrescentar escada.", "Escolha o formato: reta, em L ou em U.",
                     "Conte os espelhos, inclusive o último, que já chega no andar de cima. Digite a altura do espelho, o piso e a largura.",
                     "Diga ao lado de qual parede ela fica e para que lado começa a subir. Escada curva não é desenhada: anote em Observações."]),
             ]),
@@ -489,7 +490,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
             HelpSection(title: "Sinais", items: [
                 HelpItem(title: "Asterisco (*)", icon: "asterisk", text: "O valor foi deduzido. Confira no local antes de usar."),
                 HelpItem(title: "Laranja", icon: "exclamationmark.triangle", text: "Pede sua atenção: uma pendência, um ponto a confirmar ou, no mapa do scan, uma ponta ainda aberta. O aviso sempre vem escrito também."),
-                HelpItem(title: "Erro médio verde ou vermelho", icon: "ruler", text: "Verde: até 2 cm de diferença para a trena. Vermelho: mais que isso."),
+                HelpItem(title: "Diferença verde ou laranja", icon: "ruler", text: "Verde: até 2 cm de diferença para a trena. Laranja: mais que isso."),
             ]),
             HelpSection(title: "De onde veio a medida", items: [
                 HelpItem(title: "Medido", icon: "dot.radiowaves.left.and.right", text: "Saiu da profundidade do LiDAR."),

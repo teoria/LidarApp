@@ -12,7 +12,7 @@ from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont
 
 W, H, FPS, S = 1080, 1920, 24, 2
-INK, SOFT, PAPER, BLUE, ORANGE, GREEN, RED = "#14181F", "#6B7280", "#F6F7F9", "#0A6CFF", "#D9730D", "#1E9E5A", "#D43C3C"
+INK, SOFT, PAPER, BLUE, ORANGE, GREEN, RED = "#14181F", "#6B7280", "#F6F7F9", "#0C6C78", "#D9730D", "#1E9E5A", "#D43C3C"
 LINE = "#D5DAE1"
 
 # (cena, título, frases da narração)
@@ -190,7 +190,7 @@ def revisao(p, t, T, shots):
 
 
 def continuar(p, t, T, shots):
-    if t < T * .24: screen(p, shots, "continuar"); tap(p, (470, 756), t, T * .14); return
+    if t < T * .24: screen(p, shots, "continuar"); tap(p, (465, 1221), t, T * .14); return
     done = t / T > .9; at = walkroom(p, missing=() if done else (3, 4))
     route = [(.75, 1.9), (.75, .75), (2.1, .75), (3.45, .95), (1.9, 1.1), (1.85, 2.65), (1.0, 2.7)]
     pts = [at(q) for q in route]; k = ease((t / T - .26) / .62); p.line(part(pts, k), BLUE, 7); q, d = along(pts, k)
@@ -229,7 +229,7 @@ def vidro(p, t, T, shots):
 
 
 def entrega(p, t, T, shots):
-    if t < T * .5: screen(p, shots, "revisao"); tap(p, (540, 1503), t, T * .28)
+    if t < T * .5: screen(p, shots, "revisao"); tap(p, (643, 1503), t, T * .28)
     else: screen(p, shots, "ajuda")
 
 

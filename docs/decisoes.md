@@ -73,6 +73,17 @@ Escolhas feitas entre 26 e 27 de dezembro de 2026, sem você por perto. Cada lin
 | "Refazer uma parte" começa pelo problema que você vê | Manual por função | Quem precisa dela já está com o problema na tela | O texto completo está em [guia-de-uso.md](guia-de-uso.md) |
 | O vídeo é gerado por script, com telas do app e desenhos | Gravar alguém escaneando | Eu não tenho como filmar um scan. Quando a tela mudar, o script refaz o vídeo | `scripts/tutorial/gerar.py` |
 
+## Visual e navegação (versão 0.2)
+
+| Decisão | Alternativas | Motivo | Como voltar atrás |
+|---|---|---|---|
+| O ícone é a planta de um cômodo com o LiDAR varrendo a partir da porta, em versões clara, escura e tingida | Trena, casa, letra L | Diz o que o app faz e continua legível pequeno | `scripts/icone.swift` desenha de novo |
+| Cor única petróleo (#0C6C78), e laranja só para o que pede atenção | O azul padrão do iOS | Com uma cor só, o laranja chama o olho para o que falta | `AccentColor`, em `App/Assets.xcassets` |
+| A revisão abre num índice de partes, cada uma com o resumo e o que falta | Um formulário só, comprido | Era preciso rolar por tudo para achar uma porta ou uma viga | `part(...)`, em `App/ReviewView.swift` |
+| O projeto mostra o próximo passo | Deixar a pessoa descobrir | Escanear, revisar, juntar e entregar têm ordem | `next(_:)`, em `App/ProjectsView.swift` |
+| O que foi digitado é salvo ao sair de cada parte | Botão Salvar | Na obra, ninguém lembra de fechar o teclado | `save()`, na revisão |
+| A miniatura da planta na revisão sai sem o carimbo | A folha inteira | As cotas ficam legíveis. Ao tocar, abre a folha completa | `drawingOnly` |
+
 ## Como o trabalho foi feito
 
 - Quatro cópias de trabalho separadas (`git worktree`): mapeamento, desenhos, ajuda e servidor. No fim, tudo foi juntado e testado de novo.
