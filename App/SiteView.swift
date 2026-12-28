@@ -28,7 +28,7 @@ struct SiteView: View {
                     Button("Entrar") { signIn() }.disabled(address.isEmpty || email.isEmpty || password.isEmpty)
                 } footer: { Text("Crie a conta no próprio site. A senha não fica guardada no aparelho.") }
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-            } else if let project = library.project(projectID) {
+            } else if let project = library.project(projectID)?.current {
                 Section {
                     LabeledContent("Conta", value: email)
                     LabeledContent("Site", value: address)
@@ -100,7 +100,7 @@ struct SiteView: View {
         run { try await old?.signOut() }
     }
     private func upload(_ version: SiteClient.Version) {
-        guard let project = library.project(projectID) else { return }
+        guard let project = library.project(projectID)?.current else { return }
         run { remember(try await client().upload(project, over: version)); sent = true }
     }
 }

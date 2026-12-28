@@ -145,6 +145,7 @@ extension Room {
         room.hasPlasterCeiling = old.hasPlasterCeiling
         room.plasterDrop = old.plasterDrop
         room.mouldingHeight = old.mouldingHeight
+        room.replacedPlacement = old.replacedPlacement
         room.placement = old.placement  // a gravação juntada usa as coordenadas da primeira
         room.notes = old.notes
         room.stairs = old.stairs

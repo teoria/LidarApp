@@ -35,18 +35,22 @@ extension Room {
 
     /// Área em comum com outro cômodo, os dois já em coordenadas do projeto. Numa planta certa é zero.
     public func overlap(with other: Room) -> Double {
-        let a = outline.map(\.start), b = other.outline.map(\.start)
-        guard let p = a.first, let q = b.first else { return 0 }
-        let low = simd_max(a.reduce(p, simd_min), b.reduce(q, simd_min)), high = simd_min(a.reduce(p, simd_max), b.reduce(q, simd_max))
-        guard high.x > low.x, high.y > low.y else { return 0 }
-        let n = 60
-        var hits = 0
-        for i in 0..<n { for j in 0..<n {
-            let s = low + (high - low) * SIMD2(Double(i) + 0.5, Double(j) + 0.5) / Double(n)
-            if contains(a, s), contains(b, s) { hits += 1 }
-        } }
-        return (high.x - low.x) * (high.y - low.y) * Double(hits) / Double(n * n)
+        commonArea(outline.map(\.start), other.outline.map(\.start))
     }
+}
+
+/// Área em comum de dois polígonos, por amostragem numa grade de 60 por 60.
+func commonArea(_ a: [SIMD2<Double>], _ b: [SIMD2<Double>]) -> Double {
+    guard let p = a.first, let q = b.first else { return 0 }
+    let low = simd_max(a.reduce(p, simd_min), b.reduce(q, simd_min)), high = simd_min(a.reduce(p, simd_max), b.reduce(q, simd_max))
+    guard high.x > low.x, high.y > low.y else { return 0 }
+    let n = 60
+    var hits = 0
+    for i in 0..<n { for j in 0..<n {
+        let s = low + (high - low) * SIMD2(Double(i) + 0.5, Double(j) + 0.5) / Double(n)
+        if contains(a, s), contains(b, s) { hits += 1 }
+    } }
+    return (high.x - low.x) * (high.y - low.y) * Double(hits) / Double(n * n)
 }
 
 extension Floor {
@@ -77,11 +81,11 @@ extension Project {
     /// `origin` leva as coordenadas da gravação nova para as de `near`.
     public mutating func link(_ new: Room.ID, near: Room.ID, origin: GravityTransform = .init()) {
         guard new != near, var old = room(near), var added = room(new) else { return }
-        if old.placement == nil {
+        if old.placement == nil, old.replacedPlacement == nil {
             old.placement = freeSpot(for: old)
             upsert(old)
         }
-        added.placement = old.placement?.after(origin)
+        added.placement = (old.placement ?? old.replacedPlacement)?.after(origin)
         upsert(added)
         guard let a = floors.firstIndex(where: { $0.rooms.contains { $0.id == near } }), let b = floors.firstIndex(where: { $0.rooms.contains { $0.id == new } }), a != b else { return }
         let rise = added.floorLevel + origin.translation.z - old.floorLevel

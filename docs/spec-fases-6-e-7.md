@@ -17,8 +17,9 @@ Só cálculo, testado no Mac com cômodos simulados. Nada disto aparece no app a
 - Tentado e descartado: corrigir a deriva dentro de uma gravação por ICP, trecho por trecho. Os trechos ficavam mais coerentes entre si e mais longe das paredes do RoomPlan, com desvios de até 20 cm.
 - Andares com altura do piso medida, digitada ou deduzida (teto de baixo mais 15 cm, com asterisco).
 - `Stair`: escada reta, em L ou em U, digitada na revisão, porque o RoomPlan não a entrega de forma confiável. Sai na planta (também na do andar de cima, com DESCE), no DXF, no IFC, na planilha e no site. Curva ou em leque não são desenhadas.
+- `Floor.repeats` acha dois scans do mesmo lugar (mais de 60% do maior em comum) e sugere o melhor: fechado, mais visto, com menos paredes deduzidas e menos desacordo entre passagens. O outro fica guardado, fora da planta, dos documentos e do site.
 
-**Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; substituir a área repetida pelo dado melhor.
+**Falta:** testar no aparelho o scan partindo de outro cômodo e pela escada; calibrar os pesos de `ScanQuality` com scans repetidos de verdade.
 
 ## Fase 7: quantitativos e DXF
 

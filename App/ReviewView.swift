@@ -214,6 +214,7 @@ struct ReviewView: View {
         .onDisappear {
             // Depois de uma continuação, o que está no projeto é mais novo que esta tela.
             if let saved, saved.sessionID == room.sessionID {
+                room.replacedPlacement = saved.replacedPlacement
                 room.placement = saved.placement  // muda na planta do andar, e não aqui
                 library.upsert(room, in: projectID)
             }

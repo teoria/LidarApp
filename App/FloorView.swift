@@ -76,7 +76,20 @@ struct FloorView: View {
 
     private func controls(_ floor: Floor) -> some View {
         Form {
-            let loose = floor.rooms.filter { $0.placement == nil }
+            let loose = floor.rooms.filter { $0.placement == nil && $0.replacedPlacement == nil }, repeats = floor.repeats, replaced = floor.replaced
+            ForEach(repeats, id: \.worse.id) { pair in
+                Section {
+                    ForEach([pair.better, pair.worse]) { room in
+                        let other = room.id == pair.better.id ? pair.worse : pair.better
+                        Button { library.update(projectID) { $0.setAside(other.id) }; selected = nil } label: {
+                            VStack(alignment: .leading) {
+                                Text("Ficar com \(room.name)" + (room.id == pair.better.id ? " (sugerido)" : ""))
+                                Text(ScanQuality(room).text).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } header: { Text("Dois scans do mesmo lugar") } footer: { Text("O outro sai da planta e dos documentos, mas fica guardado com tudo o que você editou nele.") }
+            }
             if !loose.isEmpty {
                 Section("A posicionar") {
                     ForEach(loose) { room in
@@ -115,9 +128,14 @@ struct FloorView: View {
             } else if loose.isEmpty {
                 Section { Text("Toque em um cômodo para arrastar, girar ou encaixar pela porta.").foregroundStyle(.secondary) }
             }
-            ForEach(floor.overlaps, id: \.2) { a, b, area in
-                Label("\(a) e \(b) se sobrepõem em \(metres(area)) m².", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            if !replaced.isEmpty {
+                Section {
+                    ForEach(replaced) { room in Button("Usar \(room.name) de novo", systemImage: "arrow.uturn.backward") { library.update(projectID) { $0.bringBack(room.id) } } }
+                } header: { Text("Scans guardados") } footer: { Text("Fora da planta e dos documentos.") }
             }
+            if repeats.isEmpty { ForEach(floor.overlaps, id: \.2) { a, b, area in
+                Label("\(a) e \(b) se sobrepõem em \(metres(area)) m².", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+            } }
         }
         .frame(maxHeight: 330)
     }

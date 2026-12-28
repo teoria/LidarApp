@@ -65,6 +65,8 @@ public struct Room: Codable, Sendable, Identifiable {
     public var reviewedAt: Date?
     /// Leva o cômodo das coordenadas da gravação para as do projeto. Vazio: ainda não posicionado na planta do andar.
     public var placement: GravityTransform?
+    /// Preenchido quando outro scan do mesmo lugar ficou no lugar deste: é a posição que ele tinha. Assim ele sai das entregas sem ser apagado.
+    public var replacedPlacement: GravityTransform?
     /// Observações do levantamento, para o relatório.
     public var notes: String?
     /// Vigas e rebaixos achados no teto. Entram na entrega só depois de confirmados.

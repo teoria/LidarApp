@@ -460,6 +460,7 @@ enum HelpTopic: String, CaseIterable, Identifiable {
                     "Entre num cômodo pronto e toque em Escanear cômodo.", "Em Partir de, escolha esse cômodo e toque em Começar.",
                     "Aponte para as paredes dele até o app reconhecer o lugar.", "Ande até o outro cômodo sem cobrir a câmera e toque em Começar aqui."]),
                 HelpItem(title: "Planta do andar", icon: "square.grid.2x2", text: "Cômodo escaneado sem Partir de aparece em A posicionar. Toque em Pôr na planta e depois em Encaixar pela porta, escolhendo a mesma porta vista dos dois lados. Também dá para arrastar, girar e mover 1 cm."),
+                HelpItem(title: "Dois scans do mesmo cômodo", icon: "square.on.square", text: "Ponha os dois na planta do andar, um em cima do outro. O app sugere o melhor e pergunta com qual ficar. O outro não é apagado: fica em Scans guardados."),
                 HelpItem(title: "Espessura da parede", icon: "rectangle.split.2x1", text: "O LiDAR só vê a face de dentro. Sem outra informação, o app usa 15 cm. Meça na lateral da porta e corrija se for diferente."),
             ]),
             HelpSection(title: "Andares e escada", items: [

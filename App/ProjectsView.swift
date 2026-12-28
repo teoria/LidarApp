@@ -220,7 +220,8 @@ private struct FloorSection: View {
                     VStack(alignment: .leading) {
                         Text(room.name).font(.headline)
                         Text(room.area.map { "\(metres($0)) m²" } ?? "Cômodo aberto").foregroundStyle(.secondary)
-                        if room.reviewedAt == nil { Text("Falta revisar").font(.caption).foregroundStyle(.orange) }
+                        if room.replacedPlacement != nil { Text("Guardado: outro scan está no lugar").font(.caption).foregroundStyle(.secondary) }
+                        else if room.reviewedAt == nil { Text("Falta revisar").font(.caption).foregroundStyle(.orange) }
                     }
                 }
                 .swipeActions { Button("Excluir", role: .destructive) { deleting(room) } }
@@ -238,8 +239,9 @@ private struct FloorSection: View {
                 NavigationLink { FloorView(projectID: project.id, floorID: floor.id) } label: {
                     VStack(alignment: .leading) {
                         Label("Planta do andar", systemImage: "square.grid.2x2")
-                        let loose = floor.rooms.count - floor.placedRooms.count
+                        let loose = floor.rooms.count - floor.placedRooms.count - floor.replaced.count
                         if loose > 0 { Text("\(loose) cômodo(s) a posicionar").font(.caption).foregroundStyle(.orange) }
+                        if !floor.repeats.isEmpty { Text("Há dois scans do mesmo lugar").font(.caption).foregroundStyle(.orange) }
                     }
                 }
             }

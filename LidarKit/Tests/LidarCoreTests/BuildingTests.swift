@@ -423,3 +423,31 @@ private func area(_ path: CGPath) -> Double {
     l.reviewedAt = nil
     #expect(throws: FloorPlanError.notReviewed) { try DXF.renderElevations(project: project, room: l) }
 }
+
+@Test func betterOfTwoScansStays() throws {
+    var project = sampleBuilding()
+    #expect(project.floors[0].repeats.isEmpty)
+    var again = project.floors[0].rooms[0]
+    again.id = UUID()
+    again.name = "Sala de novo"
+    for i in again.walls.indices { again.walls[i].coverage = 0.95 }
+    for i in project.floors[0].rooms[0].walls.indices { project.floors[0].rooms[0].walls[i].coverage = 0.6 }
+    project.floors[0].rooms.append(again)
+    let old = project.floors[0].rooms[0].id, area = project.floors[0].placedRooms.count
+    #expect(project.floors[0].repeats.map { [$0.better.id, $0.worse.id] } == [[again.id, old]])
+    // Um scan que não fechou perde de um que fechou, mesmo mais visto. A sala, retangular, ainda é reconhecida.
+    project.floors[0].rooms[2].isClosed = false
+    #expect(project.floors[0].repeats.map(\.better.id) == [old])
+    project.floors[0].rooms[2].isClosed = true
+
+    project.setAside(old)
+    #expect(project.floors[0].placedRooms.count == area - 1 && project.floors[0].repeats.isEmpty && project.rooms.count == 4)
+    #expect(project.current.rooms.count == 3 && project.current.rooms.contains { $0.id == again.id })
+    // Sem o corte, o IFC recusaria o cômodo fora da planta e a planilha contaria a sala duas vezes.
+    #expect(throws: Never.self) { try IFC.render(project: project.current) }
+    project = try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project))
+    // Continuar a gravação do guardado não o traz de volta sozinho.
+    #expect(again.keepingEdits(of: project.room(old)!).replacedPlacement != nil)
+    project.bringBack(old)
+    #expect(project.floors[0].placedRooms.count == area && project.floors[0].repeats.count == 1)
+}

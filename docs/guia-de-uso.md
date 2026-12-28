@@ -247,6 +247,8 @@ O melhor jeito é **Partir de** um cômodo pronto. O novo já entra no lugar cer
 
 Um cômodo escaneado sem Partir de precisa ser posicionado à mão. Abra **Planta do andar** e, em **A posicionar**, toque em **Pôr … na planta**. Depois toque em **Encaixar pela porta** e escolha a mesma porta vista dos dois cômodos. Você também pode arrastar, girar e mover 1 cm por vez. O app avisa quando dois cômodos se sobrepõem.
 
+**Dois scans do mesmo cômodo.** Se você escaneou o mesmo lugar duas vezes, ponha os dois na planta, um em cima do outro. O app compara os dois, sugere o melhor e pergunta com qual ficar. O outro sai da planta e dos documentos, mas não é apagado: em **Scans guardados**, toque em **Usar … de novo**.
+
 **Espessura da parede.** O LiDAR só vê a face de dentro. Sem outra informação, o app usa 15 cm. Meça na lateral da porta e corrija se for diferente.
 
 ### Andares e escada

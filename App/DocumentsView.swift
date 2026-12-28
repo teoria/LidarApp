@@ -15,8 +15,9 @@ struct DocumentsView: View {
     private struct File: Identifiable { let id = UUID(); let url: URL }
 
     var body: some View {
-        if let project = library.project(projectID) {
-            let room = roomID.flatMap { project.room($0) }, floor = project.floors.first { $0.id == floorID } ?? project.floors.first { !$0.rooms.isEmpty } ?? project.floors[0]
+        if let saved = library.project(projectID) {
+            let project = saved.current
+            let room = roomID.flatMap { saved.room($0) }, floor = project.floors.first { $0.id == floorID } ?? project.floors.first { !$0.rooms.isEmpty } ?? project.floors[0]
             let scope = room.map { [$0] } ?? project.rooms, pending = scope.filter { $0.reviewedAt == nil }
             List {
                 if !pending.isEmpty {
