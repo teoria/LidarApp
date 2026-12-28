@@ -19,45 +19,63 @@ struct ReviewView: View {
     private let number = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR"))
 
     var body: some View {
+        // Um desenho só para a tela e as partes: as letras das paredes estão nele.
+        let plan = library.project(projectID).flatMap { try? FloorPlanPDF.render(project: $0, room: room, preview: true) }
         Form {
-            if let project = library.project(projectID), let data = try? FloorPlanPDF.render(project: project, room: room, preview: true) {
-                Section { PDFThumbnail(data: data, title: "Planta") }
-            }
+            if let plan { Section { PDFThumbnail(data: plan, title: "Planta", drawingOnly: true) } footer: { if let date = room.reviewedAt { StatusTag(text: "Revisado em \(date.formatted(date: .abbreviated, time: .omitted))", icon: "checkmark", color: .good) } } }
             if !room.warnings.isEmpty {
                 Section("Pendências") {
-                    ForEach(room.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    ForEach(room.warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
+                    NavigationLink("Como resolver") { HelpView(topic: .refazer) }
                 }
-            }
-            Section {
-                NavigationLink { HelpView(topic: .refazer) } label: { Label("Algo não ficou bom? Veja como refazer", systemImage: "questionmark.circle") }
             }
             if room.walls.contains(where: { $0.gap != nil }) { suggestions }
-            Section {
-                TextField("Nome", text: edit(\.name))
-                measure(plaster ? "Pé-direito até o gesso" : "Pé-direito", $room.ceilingHeight)
-                Toggle("Teto com gesso", isOn: Binding(get: { plaster }, set: { room.hasPlasterCeiling = $0 }))
-                if plaster {
-                    LabeledContent("Do gesso até a laje") {
-                        TextField("ex.: 0,15", value: Binding(get: { room.plasterDrop }, set: { v in
-                            if let v, !(0..<3).contains(v) { return }
-                            room.plasterDrop = v
-                        }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                            .accessibilityLabel("Distância do gesso até a laje, em metros")
+            Section("Conferir") {
+                TextField("Nome do cômodo", text: edit(\.name)).font(.headline)
+                part("Paredes e trena", "ruler.fill", counted(room.walls.count, "parede", "paredes") + tapeSummary, alert: room.wallChecks.contains(where: \.alert) ? "Há parede para conferir" : nil) {
+                    planSection(plan)
+                    wallList
+                    wallChecks
+                }
+                part("Portas e janelas", "door.left.hand.open", openingSummary) {
+                    planSection(plan)
+                    openings
+                }
+                part("Teto e vigas", "square.topthird.inset.filled", "Pé-direito de \(metres(room.ceilingHeight)) m" + (plaster ? ", com gesso" : ""),
+                     alert: room.beams?.contains { $0.status == .pending } == true ? "Há viga a confirmar" : nil) {
+                    ceiling
+                    beams
+                }
+                NavigationLink { ElectricalView(projectID: projectID, room: $room) } label: {
+                    let points = room.electricalPoints.filter { $0.status != .rejected }
+                    TileRow(icon: "powerplug.fill", title: "Pontos elétricos", detail: points.isEmpty ? "Nenhum marcado" : counted(points.count, "ponto", "pontos"),
+                            alert: points.contains { $0.status == .pending } ? "Há ponto a confirmar" : nil)
+                }
+                if room.isClosed || room.stairs?.isEmpty == false {
+                    part("Escada", "stairs", room.stairs?.isEmpty == false ? counted(room.stairs!.count, "escada", "escadas") : "Só se houver uma neste cômodo") {
+                        planSection(plan)
+                        stairs
                     }
-                    if let slab = room.slabHeight { LabeledContent("Altura até a laje", value: "\(metres(slab)) m") }
                 }
-                LabeledContent("Moldura do teto") {
-                    TextField("altura, ex.: 0,15", value: Binding(get: { room.mouldingHeight }, set: { v in
-                        if let v, !(0..<1).contains(v) { return }
-                        room.mouldingHeight = v == 0 ? nil : v
-                    }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        .accessibilityLabel("Altura da moldura do teto, em metros")
-                }
-                if let area = room.area { LabeledContent("Área", value: "\(metres(area)) m²") }
-            } header: { Text("Cômodo") } footer: {
-                Text("* deduzido, conferir em campo. O pé-direito vai até o teto plano; a moldura não entra na conta." + (plaster ? " O LiDAR não atravessa o gesso: meça a distância até a laje por uma abertura, ou deixe em branco." : ""))
             }
-
+            Section("Observações") {
+                TextField("Infiltração, trinca, o que combinar com o cliente", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
+                    .lineLimit(2...8)
+            }
+            Section("Ver e entregar") {
+                if room.isClosed {
+                    NavigationLink { ElevationsView(projectID: projectID, room: room) } label: { TileRow(icon: "photo.on.rectangle.angled.fill", title: "Elevações das paredes", detail: "Cada parede de frente, com foto") }
+                }
+                if let area = room.area {
+                    part("Quantitativos", "sum", "Área de \(metres(area)) m²") { quantities }
+                }
+                if room.walls.contains(where: { $0.coverage != nil }) {
+                    part("Quanto foi visto", "eye.fill", "Paredes, teto e piso que o LiDAR viu") { seen }
+                }
+                if saved != nil {
+                    NavigationLink { DocumentsView(projectID: projectID, roomID: room.id) } label: { TileRow(icon: "doc.on.doc.fill", title: "Documentos deste cômodo", detail: "Elétrica, forro, corte, elevações, DXF e planilha") }
+                }
+            }
             if canContinue {
                 Section {
                     Button("Continuar gravação", systemImage: "camera.viewfinder") {
@@ -76,156 +94,201 @@ struct ReviewView: View {
             }
 
             Section {
-                ForEach($room.walls) { $wall in
-                    let tag = wallTag(room.walls.firstIndex { $0.id == wall.id } ?? 0)
-                    HStack {
-                        Text("Parede \(tag)")
-                        Spacer()
-                        Text(metres(wall.length)).monospacedDigit()
-                        TextField("trena", value: $wall.tapeLength, format: number)
-                            .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80)
-                            .accessibilityLabel("Medida de trena da parede \(tag)")
-                    }
-                }
-                LabeledContent("Espessura") {
-                    TextField("0,15 assumida", value: thickness, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                        .accessibilityLabel("Espessura das paredes do cômodo, em metros")
-                }
-                if let r = TapeReport(room.walls) {
-                    LabeledContent("Erro médio (\(r.count))", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.meanError * 100))
-                        .foregroundStyle(r.meanError <= 0.02 ? .green : .red)
-                    LabeledContent("Maior erro", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.maxError * 100))
-                }
-                if room.isClosed, room.walls.contains(where: { $0.inOutline && $0.tapeLength != nil && abs($0.tapeLength! - $0.length.value) > 0.001 }) {
-                    Button("Ajustar a planta pela trena", systemImage: "ruler") {
-                        endEditing()
-                        Task {
-                            try? await Task.sleep(for: .seconds(0.1))
-                            do { room = try room.adjustedToTape() } catch { self.error = error.localizedDescription }
-                        }
-                    }
-                }
-            } header: { Text("Paredes, em metros") } footer: {
-                Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Para desfazer, apague os números e toque em Medir de novo.\n\nA espessura vale para todas as paredes do cômodo: meça na lateral de uma porta. Em branco, o app usa a distância até o cômodo vizinho ou, sem vizinho, 15 cm.")
-            }
-
-            Section {
-                NavigationLink { ElectricalView(projectID: projectID, room: $room) } label: {
-                    LabeledContent("Pontos elétricos", value: "\(room.electricalPoints.filter { $0.status != .rejected }.count)")
-                }
-                if room.electricalPoints.contains(where: { $0.status == .pending }) {
-                    Label("Há pontos a confirmar.", systemImage: "questionmark.circle").foregroundStyle(.orange)
-                }
-            }
-
-            let checks = room.wallChecks
-            if !checks.isEmpty {
-                Section {
-                    ForEach(checks.filter(\.alert), id: \.text) { Label($0.text, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-                    let good = checks.filter { !$0.alert }
-                    if !good.isEmpty {
-                        DisclosureGroup(good.count == 1 ? "1 conferência sem problema" : "\(good.count) conferências sem problema") { ForEach(good, id: \.text) { Text($0.text) } }
-                    }
-                } header: { Text("Conferência das paredes") } footer: { Text("O app compara cada parede com a que está de frente para ela, e as vezes em que o sensor passou pela mesma parede.") }
-            }
-
-            beams
-            stairs
-
-            if room.isClosed {
-                Section { NavigationLink("Elevações das paredes") { ElevationsView(projectID: projectID, room: room) } }
-            }
-
-            if let q = Quantities(room) {
-                Section {
-                    LabeledContent("Piso", value: "\(metres(q.floorArea)) m²")
-                    LabeledContent(plaster ? "Forro de gesso" : "Forro", value: "\(metres(q.ceilingArea)) m²")
-                    LabeledContent("Paredes, sem os vãos", value: "\(metres(q.netWallArea)) m²")
-                    LabeledContent("Rodapé", value: "\(metres(q.baseboard)) m")
-                    if room.mouldingHeight != nil, let p = room.perimeter { LabeledContent("Moldura do teto", value: "\(metres(p)) m") }
-                } header: { Text("Quantitativos") } footer: { Text("O forro supõe teto plano.") }
-            }
-
-            if room.walls.contains(where: { $0.coverage != nil }) {
-                Section {
-                    ForEach(Array(room.walls.enumerated()), id: \.element.id) { i, wall in
-                        LabeledContent("Parede \(wallTag(i))", value: percent(wall.coverage))
-                    }
-                    LabeledContent("Teto", value: percent(room.ceilingCoverage))
-                    LabeledContent("Piso", value: percent(room.floorCoverage))
-                } header: { Text("Quanto foi visto") } footer: { Text("Áreas atrás e embaixo de móveis contam como não vistas.") }
-            }
-
-            Section("Observações") {
-                TextField("Infiltração, trinca, o que combinar com o cliente", text: Binding(get: { room.notes ?? "" }, set: { room.notes = $0.isEmpty ? nil : $0 }), axis: .vertical)
-                    .lineLimit(2...8)
-            }
-
-            if saved != nil {
-                Section {
-                    NavigationLink { DocumentsView(projectID: projectID, roomID: room.id) } label: { Label("Documentos deste cômodo", systemImage: "doc.on.doc") }
-                } footer: { Text("Elétrica, forro, corte, elevações, DXF e planilha.") }
-            }
-
-            Section {
-                let tags = Dictionary(uniqueKeysWithValues: FloorPlanPDF.tagged(room.openings).map { ($0.1.id, $0.0) })
-                ForEach($room.openings) { $opening in
-                    VStack {
-                        Picker(tags[opening.id] ?? "", selection: $opening.kind) {
-                            Text("Porta").tag(Opening.Kind.door)
-                            Text("Janela").tag(Opening.Kind.window)
-                            Text("Vão").tag(Opening.Kind.opening)
-                        }
-                        measure("Largura", $opening.width)
-                        measure("Altura", $opening.height)
-                        if opening.kind == .window { measure("Peitoril", $opening.sill) }
-                        if opening.kind == .door {
-                            let options = room.swings(of: opening)
-                            Picker("Abre", selection: Binding(get: { options.firstIndex { $0.swing == opening.swing } }, set: { opening.swing = $0.map { options[$0].swing } })) {
-                                Text("Não informado").tag(Int?.none)
-                                ForEach(options.indices, id: \.self) { Text(options[$0].name).tag(Optional($0)) }
-                            }
-                        }
-                    }
-                }
-                .onDelete { room.removeOpenings(at: $0) }
-                if room.openings.isEmpty { Text("Nenhum vão detectado.").foregroundStyle(.secondary) }
-            } header: { Text("Portas e janelas") } footer: {
-                if room.openings.contains(where: { $0.kind == .door }) { Text("O sensor não vê para que lado a porta abre. Fique dentro do cômodo, de frente para a porta fechada, e escolha.") }
+                NavigationLink("Algo não ficou bom? Veja como refazer") { HelpView(topic: .refazer) }
             }
         }
-        .disabled(working)
-        .overlay { if working { ProgressView("Medindo de novo…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
+        .busy(working ? "Medindo de novo…" : nil)
         .navigationTitle(room.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // O teclado decimal não tem tecla de retorno, e o valor só entra quando o campo perde o foco.
             ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } }
             ToolbarItemGroup(placement: .bottomBar) {
-                Button("Exportar PDF") { afterEditing(export) }
-                Spacer()
                 if room.reviewedAt == nil {
-                    Button("Concluir revisão") { afterEditing(conclude) }.buttonStyle(.borderedProminent)
+                    Button("Exportar PDF") { afterEditing(export) }
+                    Spacer()
+                    Button { afterEditing(conclude) } label: { BarLabel("Concluir revisão", "checkmark") }.buttonStyle(.borderedProminent)
                 } else {
-                    Button("Revisão concluída") {}.disabled(true)
+                    Button { afterEditing(export) } label: { BarLabel("Exportar PDF", "square.and.arrow.up") }.buttonStyle(.borderedProminent)
                 }
             }
         }
         .onDisappear {
-            // Depois de uma continuação, o que está no projeto é mais novo que esta tela.
-            if let saved, saved.sessionID == room.sessionID {
-                room.replacedPlacement = saved.replacedPlacement
-                room.placement = saved.placement  // muda na planta do andar, e não aqui
-                library.upsert(room, in: projectID)
-            }
+            save()
         }
         .fullScreenCover(isPresented: $continuing, onDismiss: { if let saved { room = saved } }) {
             ScanView(projectID: projectID, roomName: room.name, continuing: room)
         }
-        .sheet(isPresented: $addingBeam) { AddBeamView(room: room) { room.beams = (room.beams ?? []) + [$0] } }
-        .sheet(isPresented: $addingStair) { AddStairView(room: room) { room.stairs = (room.stairs ?? []) + [$0] } }
         .sheet(item: $pdf) { ShareSheet(url: $0.url) }
         .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+    }
+
+    /// Uma parte da revisão numa tela só dela. O resumo na linha diz se vale abrir.
+    private func part<Content: View>(_ title: String, _ icon: String, _ detail: String, alert: String? = nil, @ViewBuilder _ content: @escaping () -> Content) -> some View {
+        NavigationLink {
+            Form { content() }
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("OK") { endEditing() } } }
+                .alert("Erro", isPresented: .constant(error != nil)) { Button("OK") { error = nil } } message: { Text(error ?? "") }
+                // Na tela, e não na seção: numa seção cada linha abriria a sua folha, e elas se fecham.
+                .sheet(isPresented: $addingBeam) { AddBeamView(room: room) { room.beams = (room.beams ?? []) + [$0] } }
+                .sheet(isPresented: $addingStair) { AddStairView(room: room) { room.stairs = (room.stairs ?? []) + [$0] } }
+                .onDisappear(perform: save)
+        } label: { TileRow(icon: icon, title: title, detail: detail, alert: alert) }
+    }
+
+    @ViewBuilder private func planSection(_ plan: Data?) -> some View { if let plan { Section { PDFThumbnail(data: plan, title: "Planta", drawingOnly: true) } } }
+
+    /// Depois de uma continuação, o que está no projeto é mais novo que esta tela.
+    private func save() {
+        guard let saved, saved.sessionID == room.sessionID else { return }
+        room.replacedPlacement = saved.replacedPlacement
+        room.placement = saved.placement  // muda na planta do andar, e não aqui
+        library.upsert(room, in: projectID)
+    }
+
+    private var tapeSummary: String {
+        TapeReport(room.walls).map { String(format: ", %.1f cm de erro médio", locale: Locale(identifier: "pt_BR"), $0.meanError * 100) } ?? ", nenhuma medida com trena"
+    }
+    private var openingSummary: String {
+        let kinds: [(Opening.Kind, String, String)] = [(.door, "porta", "portas"), (.window, "janela", "janelas"), (.opening, "vão", "vãos")]
+        let found = kinds.compactMap { kind, one, many in let n = room.openings.count { $0.kind == kind }; return n > 0 ? counted(n, one, many) : nil }
+        return found.isEmpty ? "Nenhuma detectada" : found.joined(separator: ", ")
+    }
+
+    private var ceiling: some View {
+        Section {
+            measure(plaster ? "Pé-direito até o gesso" : "Pé-direito", $room.ceilingHeight)
+            Toggle("Teto com gesso", isOn: Binding(get: { plaster }, set: { room.hasPlasterCeiling = $0 }))
+            if plaster {
+                LabeledContent("Do gesso até a laje") {
+                    TextField("ex.: 0,15", value: Binding(get: { room.plasterDrop }, set: { v in
+                        if let v, !(0..<3).contains(v) { return }
+                        room.plasterDrop = v
+                    }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Distância do gesso até a laje, em metros")
+                }
+                if let slab = room.slabHeight { LabeledContent("Altura até a laje", value: "\(metres(slab)) m") }
+            }
+            LabeledContent("Moldura do teto") {
+                TextField("altura, ex.: 0,15", value: Binding(get: { room.mouldingHeight }, set: { v in
+                    if let v, !(0..<1).contains(v) { return }
+                    room.mouldingHeight = v == 0 ? nil : v
+                }), format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Altura da moldura do teto, em metros")
+            }
+        } footer: {
+            Text("* deduzido, conferir em campo. O pé-direito vai até o teto plano; a moldura não entra na conta." + (plaster ? " O LiDAR não atravessa o gesso: meça a distância até a laje por uma abertura, ou deixe em branco." : ""))
+        }
+    }
+
+    private var wallList: some View {
+        Section {
+            ForEach($room.walls) { $wall in
+                let tag = wallTag(room.walls.firstIndex { $0.id == wall.id } ?? 0)
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Parede \(tag)")
+                        if let tape = wall.tapeLength {
+                            let off = abs(tape - wall.length.value) * 100
+                            Text(off < 0.05 ? "igual à trena" : String(format: "%.1f cm de diferença", locale: Locale(identifier: "pt_BR"), off))
+                                .font(.caption.weight(.medium)).foregroundStyle(off <= 2 ? .good : .attention)
+                        }
+                    }
+                    Spacer()
+                    Text(metres(wall.length)).monospacedDigit()
+                    TextField("trena", value: $wall.tapeLength, format: number)
+                        .keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 84)
+                        .padding(.vertical, 6).padding(.trailing, 8).background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
+                        .accessibilityLabel("Medida de trena da parede \(tag)")
+                }
+            }
+            LabeledContent("Espessura") {
+                TextField("0,15 assumida", value: thickness, format: number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Espessura das paredes do cômodo, em metros")
+            }
+            if let r = TapeReport(room.walls) {
+                LabeledContent("Erro médio (\(r.count))", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.meanError * 100))
+                    .foregroundStyle(r.meanError <= 0.02 ? .green : .red)
+                LabeledContent("Maior erro", value: String(format: "%.1f cm", locale: Locale(identifier: "pt_BR"), r.maxError * 100))
+            }
+            if room.isClosed, room.walls.contains(where: { $0.inOutline && $0.tapeLength != nil && abs($0.tapeLength! - $0.length.value) > 0.001 }) {
+                Button("Ajustar a planta pela trena", systemImage: "ruler") {
+                    endEditing()
+                    Task {
+                        try? await Task.sleep(for: .seconds(0.1))
+                        do { room = try room.adjustedToTape() } catch { self.error = error.localizedDescription }
+                    }
+                }
+            }
+        } header: { Text("Paredes, em metros") } footer: {
+            Text("Digite a medida da trena, de canto a canto, para conferir o app. Ela só muda a planta se você tocar em Ajustar: as paredes vizinhas acompanham, e os ângulos ficam. Para desfazer, apague os números e toque em Medir de novo.\n\nA espessura vale para todas as paredes do cômodo: meça na lateral de uma porta. Em branco, o app usa a distância até o cômodo vizinho ou, sem vizinho, 15 cm.")
+        }
+    }
+
+    @ViewBuilder private var wallChecks: some View {
+        let checks = room.wallChecks
+        if !checks.isEmpty {
+            Section {
+                ForEach(checks.filter(\.alert), id: \.text) { Label($0.text, systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
+                let good = checks.filter { !$0.alert }
+                if !good.isEmpty {
+                    DisclosureGroup(good.count == 1 ? "1 conferência sem problema" : "\(good.count) conferências sem problema") { ForEach(good, id: \.text) { Text($0.text) } }
+                }
+            } header: { Text("Conferência das paredes") } footer: { Text("O app compara cada parede com a que está de frente para ela, e as vezes em que o sensor passou pela mesma parede.") }
+        }
+    }
+
+    private var openings: some View {
+        Section {
+            let tags = Dictionary(uniqueKeysWithValues: FloorPlanPDF.tagged(room.openings).map { ($0.1.id, $0.0) })
+            ForEach($room.openings) { $opening in
+                VStack {
+                    Picker(tags[opening.id] ?? "", selection: $opening.kind) {
+                        Text("Porta").tag(Opening.Kind.door)
+                        Text("Janela").tag(Opening.Kind.window)
+                        Text("Vão").tag(Opening.Kind.opening)
+                    }
+                    measure("Largura", $opening.width)
+                    measure("Altura", $opening.height)
+                    if opening.kind == .window { measure("Peitoril", $opening.sill) }
+                    if opening.kind == .door {
+                        let options = room.swings(of: opening)
+                        Picker("Abre", selection: Binding(get: { options.firstIndex { $0.swing == opening.swing } }, set: { opening.swing = $0.map { options[$0].swing } })) {
+                            Text("Não informado").tag(Int?.none)
+                            ForEach(options.indices, id: \.self) { Text(options[$0].name).tag(Optional($0)) }
+                        }
+                    }
+                }
+            }
+            .onDelete { room.removeOpenings(at: $0) }
+            if room.openings.isEmpty { Text("Nenhum vão detectado.").foregroundStyle(.secondary) }
+        } footer: {
+            if room.openings.contains(where: { $0.kind == .door }) { Text("O sensor não vê para que lado a porta abre. Fique dentro do cômodo, de frente para a porta fechada, e escolha.") }
+        }
+    }
+
+    @ViewBuilder private var quantities: some View {
+        if let q = Quantities(room) {
+            Section {
+                LabeledContent("Piso", value: "\(metres(q.floorArea)) m²")
+                LabeledContent(plaster ? "Forro de gesso" : "Forro", value: "\(metres(q.ceilingArea)) m²")
+                LabeledContent("Paredes, sem os vãos", value: "\(metres(q.netWallArea)) m²")
+                LabeledContent("Rodapé", value: "\(metres(q.baseboard)) m")
+                if room.mouldingHeight != nil, let p = room.perimeter { LabeledContent("Moldura do teto", value: "\(metres(p)) m") }
+            } footer: { Text("O forro supõe teto plano.") }
+        }
+    }
+
+    private var seen: some View {
+        Section {
+            ForEach(Array(room.walls.enumerated()), id: \.element.id) { i, wall in
+                LabeledContent("Parede \(wallTag(i))", value: percent(wall.coverage))
+            }
+            LabeledContent("Teto", value: percent(room.ceilingCoverage))
+            LabeledContent("Piso", value: percent(room.floorCoverage))
+        } footer: { Text("Áreas atrás e embaixo de móveis contam como não vistas.") }
     }
 
     /// Vigas achadas no teto. Só entram na entrega depois de confirmadas.
@@ -239,8 +302,8 @@ struct ReviewView: View {
                             Text("Viga \(i + 1)").strikethrough(beam.status == .rejected)
                             Spacer()
                             switch beam.status {
-                            case .pending: Text("A confirmar").font(.caption).foregroundStyle(.orange)
-                            case .confirmed: Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityLabel("Confirmada")
+                            case .pending: Text("A confirmar").font(.caption).foregroundStyle(.attention)
+                            case .confirmed: Image(systemName: "checkmark.circle").foregroundStyle(.good).accessibilityLabel("Confirmada")
                             case .rejected: Text("Descartada").font(.caption).foregroundStyle(.secondary)
                             }
                         }
@@ -406,7 +469,7 @@ private struct AddBeamView: View {
                     field("Largura", $width)
                     field("Altura, do teto para baixo", $drop)
                 } footer: { Text("Em metros. A distância vai da parede até a face mais próxima da viga; use 0 para viga encostada. As letras são as da prévia da planta.") }
-                if refused { Label("Escolha a parede e preencha as três medidas. A viga tem de cair dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if refused { Label("Escolha a parede e preencha as três medidas. A viga tem de cair dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
             }
             .navigationTitle("Acrescentar viga")
             .navigationBarTitleDisplayMode(.inline)
@@ -482,7 +545,7 @@ private struct AddStairView: View {
                     field("Do canto esquerdo ao primeiro degrau", $corner)
                     field("Da parede até a escada", $distance)
                 } header: { Text("Lugar") } footer: { Text("De dentro do cômodo, de frente para a parede. Em branco vale 0, a escada encostada. As letras são as da prévia da planta.") }
-                if refused { Label("Confira a parede, os números e o lado. A escada tem de caber dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if refused { Label("Confira a parede, os números e o lado. A escada tem de caber dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
             }
             .navigationTitle("Escada")
             .navigationBarTitleDisplayMode(.inline)
@@ -527,16 +590,27 @@ private struct AddStairView: View {
 struct PDFThumbnail: View {
     let data: Data
     let title: String
+    /// Sem o carimbo, que ocupa 73 mm à direita, as letras e cotas ficam legíveis na lista.
+    var drawingOnly = false
 
     var body: some View {
         if let page = PDFDocument(data: data)?.page(at: 0) {
             NavigationLink {
                 PDFPreview(data: data).ignoresSafeArea(edges: .bottom).navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             } label: {
-                Image(uiImage: page.thumbnail(of: CGSize(width: 1200, height: 1200), for: .mediaBox))
-                    .resizable().scaledToFit().accessibilityLabel("Prévia: \(title)")
+                Image(uiImage: image(page)).resizable().scaledToFit().clipShape(.rect(cornerRadius: 8))
+                    .accessibilityLabel("Prévia: \(title)")
             }
         }
+    }
+}
+
+extension PDFThumbnail {
+    private func image(_ page: PDFPage) -> UIImage {
+        let whole = page.thumbnail(of: CGSize(width: 1600, height: 1600), for: .mediaBox), paper = page.bounds(for: .mediaBox).width
+        guard drawingOnly, let cg = whole.cgImage else { return whole }
+        let k = Double(cg.width) / paper, edge = 8 / 25.4 * 72, block = 74 / 25.4 * 72
+        return cg.cropping(to: CGRect(x: edge * k, y: edge * k, width: (paper - edge - block) * k, height: Double(cg.height) - 2 * edge * k)).map { UIImage(cgImage: $0) } ?? whole
     }
 }
 
