@@ -4,34 +4,37 @@ import SwiftUI
 
 struct ProjectsView: View {
     @Environment(Library.self) private var library
+    @State private var path = NavigationPath()
     @State private var creating = false
     @State private var name = ""
     @State private var deleting: Project?
 
     var body: some View {
         @Bindable var library = library
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 if !RoomCaptureSession.isSupported {
-                    Label("Este aparelho não tem LiDAR. Você pode abrir projetos, mas não escanear. É preciso um iPhone Pro a partir do 12 Pro ou um iPad Pro a partir de 2020.",
-                          systemImage: "exclamationmark.triangle")
+                    TileRow(icon: "sensor.tag.radiowaves.forward", color: .attention, title: "Este aparelho não tem LiDAR",
+                            detail: "Você pode abrir projetos, mas não escanear. É preciso um iPhone Pro a partir do 12 Pro ou um iPad Pro a partir de 2020.")
                 }
-                ForEach(library.projects) { project in
-                    NavigationLink(value: project.id) {
-                        VStack(alignment: .leading) {
-                            Text(project.name).font(.headline)
-                            Text("\(project.rooms.count) cômodo(s) · \(project.createdAt.formatted(date: .abbreviated, time: .omitted))")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
+                Section {
+                    ForEach(library.projects) { project in
+                        NavigationLink(value: project.id) { row(project) }
+                            .swipeActions { Button("Excluir", systemImage: "trash", role: .destructive) { deleting = project } }
                     }
-                    .swipeActions { Button("Excluir", role: .destructive) { deleting = project } }
                 }
                 ForEach(library.failures, id: \.self) { Label($0, systemImage: "xmark.octagon").foregroundStyle(.red) }
             }
             .overlay {
                 if library.projects.isEmpty, library.failures.isEmpty {
-                    ContentUnavailableView("Nenhum projeto", systemImage: "square.split.bottomrightquarter",
-                                           description: Text("Crie um projeto para escanear o primeiro cômodo."))
+                    ContentUnavailableView {
+                        Label("Comece pelo primeiro projeto", systemImage: "viewfinder")
+                    } description: {
+                        Text("Um projeto junta os cômodos de um imóvel. Você escaneia, confere com a trena e entrega a planta.")
+                    } actions: {
+                        Button("Novo projeto", systemImage: "plus", action: create).buttonStyle(.borderedProminent).controlSize(.large)
+                        NavigationLink("Ver como funciona") { HelpView() }
+                    }
                 }
             }
             .navigationTitle("Projetos")
@@ -40,16 +43,18 @@ struct ProjectsView: View {
                 ToolbarItem(placement: .primaryAction) {
                     NavigationLink { HelpView() } label: { Text("Ajuda") }
                 }
-                ToolbarItem(placement: .bottomBar) {
-                    Button("Novo projeto") { name = ""; creating = true }.buttonStyle(.borderedProminent)
+                if !library.projects.isEmpty {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button(action: create) { BarLabel("Novo projeto", "plus") }.buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .alert("Novo projeto", isPresented: $creating) {
-                TextField("Nome", text: $name)
+                TextField("Nome, ex.: Apartamento da Ana", text: $name)
                 Button("Cancelar", role: .cancel) {}
                 Button("Criar") {
-                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    library.save(Project(name: trimmed.isEmpty ? "Projeto sem nome" : trimmed))
+                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines), project = Project(name: trimmed.isEmpty ? "Projeto sem nome" : trimmed)
+                    if library.save(project) { path.append(project.id) }
                 }
             }
             .confirmationDialog("Excluir o projeto e todas as gravações dele?", isPresented: .constant(deleting != nil), titleVisibility: .visible) {
@@ -60,6 +65,23 @@ struct ProjectsView: View {
                 Button("OK") { library.error = nil }
             } message: { Text(library.error ?? "") }
         }
+    }
+
+    private func create() { name = ""; creating = true }
+
+    private func row(_ project: Project) -> some View {
+        HStack(spacing: 14) {
+            PlanThumb(rooms: project.portrait).frame(width: 72, height: 72)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(project.name).font(.headline)
+                Text(project.summary).font(.subheadline).foregroundStyle(.secondary)
+                let rooms = project.current.rooms, pending = rooms.filter { $0.reviewedAt == nil }.count
+                if pending > 0 { StatusTag(text: "\(pending) a revisar", icon: "pencil.line") }
+                else if !rooms.isEmpty { StatusTag(text: "Revisado", icon: "checkmark", color: .good) }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -73,16 +95,21 @@ struct ProjectView: View {
 
     struct ScanName: Identifiable { let id = UUID(); let value: String; let floor: Floor.ID?; let near: Room? }
     @State private var deleting: Room?
+    @State private var renaming = false
+    @State private var newName = ""
 
     var body: some View {
         if let project = library.project(projectID) {
             List {
-                Section("Dados") {
-                    TextField("Endereço", text: Binding(get: { library.project(projectID)?.address ?? "" }, set: { address in
-                        guard var p = library.project(projectID) else { return }
-                        p.address = address
-                        library.save(p)
-                    }))
+                Section {
+                    if !project.portrait.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            PlanThumb(rooms: project.portrait, width: 5, margin: 44).frame(height: 190)
+                            Text(project.summary).font(.title3.weight(.semibold))
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    next(project)
                 }
                 ForEach(Array(zip(project.floors, project.levels)), id: \.0.id) { floor, level in
                     FloorSection(project: project, floor: floor, level: level, moving: { room, target in move(room, to: target) }, deleting: { deleting = $0 })
@@ -91,14 +118,22 @@ struct ProjectView: View {
                     Button("Acrescentar andar", systemImage: "square.stack.3d.up") {
                         library.update(projectID) { $0.floors.append(Floor(name: $0.floors.count == 1 ? "Superior" : "\($0.floors.count)º andar")) }
                     }
-                    ForEach(project.levelWarnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    ForEach(project.levelWarnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
                 }
                 if !project.rooms.isEmpty {
                     Section("Entregar") {
-                        NavigationLink { DocumentsView(projectID: projectID) } label: { Label("Documentos", systemImage: "doc.on.doc") }
-                        NavigationLink { SheetStyleView(projectID: projectID) } label: { Label("Prancha e responsável", systemImage: "signature") }
-                        NavigationLink { SiteView(projectID: projectID) } label: { Label("Site e link do cliente", systemImage: "globe") }
+                        NavigationLink { DocumentsView(projectID: projectID) } label: { TileRow(icon: "doc.on.doc.fill", title: "Documentos", detail: "PDF, DXF, planilha, relatório e IFC") }
+                        NavigationLink { SheetStyleView(projectID: projectID) } label: { TileRow(icon: "signature", title: "Prancha e responsável", detail: "Papel, escala e quem assina") }
+                        NavigationLink { SiteView(projectID: projectID) } label: { TileRow(icon: "globe", title: "Site e link do cliente", detail: "O cliente vê a planta no navegador") }
                     }
+                }
+                Section("Dados do projeto") {
+                    LabeledContent("Nome") { Button(project.name) { newName = project.name; renaming = true }.accessibilityHint("Muda o nome do projeto") }
+                    TextField("Endereço", text: Binding(get: { library.project(projectID)?.address ?? "" }, set: { address in
+                        guard var p = library.project(projectID) else { return }
+                        p.address = address
+                        library.save(p)
+                    }))
                 }
                 if !recoverable.isEmpty {
                     Section("Scans interrompidos") {
@@ -109,22 +144,29 @@ struct ProjectView: View {
                         }
                     }
                 }
-                #if DEBUG
+                #if DEBUG && targetEnvironment(simulator)
                 Section("Desenvolvimento") { Button("Criar cômodo de exemplo") { addExample() } }
                 #endif
             }
-            .disabled(working)
-            .overlay { if working { ProgressView("Processando…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
+            .busy(working ? "Processando…" : nil)
+            .alert("Nome do projeto", isPresented: $renaming) {
+                TextField("Nome", text: $newName)
+                Button("Cancelar", role: .cancel) {}
+                Button("Salvar") {
+                    let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { library.update(projectID) { $0.name = trimmed } }
+                }
+            }
             .navigationTitle(project.name)
             .toolbar {
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Escanear cômodo") { preparing = true }
+                    Button { preparing = true } label: { BarLabel("Escanear cômodo", "viewfinder") }
                         .buttonStyle(.borderedProminent)
                         .disabled(!RoomCaptureSession.isSupported || working)
                 }
             }
             .sheet(isPresented: $preparing) {
-                PrepareView(floors: project.floors, starts: project.rooms.filter(canStart)) { name, floor, near in
+                PrepareView(floors: project.floors, used: Set(project.rooms.map(\.name)), starts: project.rooms.filter(canStart)) { name, floor, near in
                     preparing = false
                     // A capa só abre depois de a folha fechar.
                     Task { try? await Task.sleep(for: .seconds(0.6)); scanName = ScanName(value: name, floor: floor, near: near) }
@@ -138,6 +180,24 @@ struct ProjectView: View {
             .onAppear(perform: refresh)
         } else {
             ContentUnavailableView("Projeto não encontrado", systemImage: "questionmark.folder")
+        }
+    }
+
+    /// Uma coisa por vez: o próximo passo até a entrega.
+    @ViewBuilder private func next(_ project: Project) -> some View {
+        let rooms = project.current.rooms
+        if rooms.isEmpty {
+            TileRow(icon: "viewfinder", title: "Escaneie o primeiro cômodo", detail: "Toque em Escanear cômodo e dê uma volta devagar, com o iPhone virado para as paredes.")
+        } else if let floor = project.floors.first(where: { !$0.repeats.isEmpty }) {
+            NavigationLink { FloorView(projectID: projectID, floorID: floor.id) } label: { TileRow(icon: "square.on.square", color: .attention, title: "Escolha entre dois scans", detail: "Há dois scans do mesmo lugar em \(floor.name).") }
+        } else if let room = rooms.first(where: { $0.reviewedAt == nil }) {
+            NavigationLink { ReviewView(projectID: projectID, room: room) } label: { TileRow(icon: "pencil.and.ruler.fill", color: .attention, title: "Revise \(room.name)", detail: "Confira com a trena e toque em Concluir revisão.") }
+        } else if rooms.count > 1, let floor = project.floors.first(where: { $0.rooms.contains { $0.placement == nil && $0.replacedPlacement == nil } }) {
+            NavigationLink { FloorView(projectID: projectID, floorID: floor.id) } label: { TileRow(icon: "square.grid.2x2.fill", color: .attention, title: "Monte a planta do andar", detail: "Falta pôr um cômodo no lugar em \(floor.name).") }
+        } else if let floor = project.floors.first(where: { !$0.overlaps.isEmpty }) {
+            NavigationLink { FloorView(projectID: projectID, floorID: floor.id) } label: { TileRow(icon: "square.on.square.intersection.dashed", color: .attention, title: "Confira a planta do andar", detail: "Há cômodos um sobre o outro em \(floor.name).") }
+        } else {
+            NavigationLink { DocumentsView(projectID: projectID) } label: { TileRow(icon: "checkmark.seal.fill", color: .good, title: "Pronto para entregar", detail: "Tudo revisado. Abra os documentos.") }
         }
     }
 
@@ -204,27 +264,19 @@ private struct FloorSection: View {
 
     var body: some View {
         Section {
-            if project.floors.count > 1 {
-                TextField("Nome do andar", text: Binding(get: { floor.name }, set: { name in edit { $0.name = name } })).font(.headline)
-                if floor.id != project.floors[0].id {
-                    LabeledContent("Altura do piso (m)" + (level.origin == .deduced ? "*" : "")) {
-                        TextField("altura", value: Binding(get: { level.value }, set: { v in
-                            guard abs(v) < 200, abs(v - level.value) > 0.0005 else { return }
-                            edit { $0.level = Measure(v, .manual) }
-                        }), format: .number.precision(.fractionLength(2))).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
-                    }
-                }
-            }
             ForEach(floor.rooms) { room in
                 NavigationLink { ReviewView(projectID: project.id, room: room) } label: {
-                    VStack(alignment: .leading) {
-                        Text(room.name).font(.headline)
-                        Text(room.area.map { "\(metres($0)) m²" } ?? "Cômodo aberto").foregroundStyle(.secondary)
-                        if room.replacedPlacement != nil { Text("Guardado: outro scan está no lugar").font(.caption).foregroundStyle(.secondary) }
-                        else if room.reviewedAt == nil { Text("Falta revisar").font(.caption).foregroundStyle(.orange) }
+                    HStack(spacing: 14) {
+                        PlanThumb(rooms: [room.placed ?? room]).frame(width: 60, height: 60)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(room.name).font(.headline)
+                            Text(room.area.map { "\(metres($0)) m²" } ?? "Contorno aberto, sem área").font(.subheadline).foregroundStyle(.secondary)
+                            room.tag
+                        }
                     }
+                    .padding(.vertical, 2).accessibilityElement(children: .combine)
                 }
-                .swipeActions { Button("Excluir", role: .destructive) { deleting(room) } }
+                .swipeActions { Button("Excluir", systemImage: "trash", role: .destructive) { deleting(room) } }
                 .contextMenu {
                     ForEach(project.floors.filter { $0.id != floor.id }) { other in Button("Mover para \(other.name)") { moving(room, other.id) } }
                     Button("Excluir", role: .destructive) { deleting(room) }
@@ -237,11 +289,19 @@ private struct FloorSection: View {
                 }
             } else {
                 NavigationLink { FloorView(projectID: project.id, floorID: floor.id) } label: {
-                    VStack(alignment: .leading) {
-                        Label("Planta do andar", systemImage: "square.grid.2x2")
-                        let loose = floor.rooms.count - floor.placedRooms.count - floor.replaced.count
-                        if loose > 0 { Text("\(loose) cômodo(s) a posicionar").font(.caption).foregroundStyle(.orange) }
-                        if !floor.repeats.isEmpty { Text("Há dois scans do mesmo lugar").font(.caption).foregroundStyle(.orange) }
+                    let loose = project.current.rooms.count > 1 ? floor.rooms.count - floor.placedRooms.count - floor.replaced.count : 0
+                    TileRow(icon: "square.grid.2x2.fill", title: "Planta do andar", detail: "Junte os cômodos numa planta só",
+                            alert: !floor.repeats.isEmpty ? "Há dois scans do mesmo lugar" : loose > 0 ? "\(counted(loose, "cômodo", "cômodos")) a posicionar" : nil)
+                }
+            }
+            if project.floors.count > 1 {
+                LabeledContent("Nome do andar") { TextField("Nome", text: Binding(get: { floor.name }, set: { name in edit { $0.name = name } })).multilineTextAlignment(.trailing) }
+                if floor.id != project.floors[0].id {
+                    LabeledContent("Altura do piso (m)" + (level.origin == .deduced ? "*" : "")) {
+                        TextField("altura", value: Binding(get: { level.value }, set: { v in
+                            guard abs(v) < 200, abs(v - level.value) > 0.0005 else { return }
+                            edit { $0.level = Measure(v, .manual) }
+                        }), format: .number.precision(.fractionLength(2))).keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
                     }
                 }
             }
@@ -259,12 +319,13 @@ private struct FloorSection: View {
 
 struct PrepareView: View {
     let floors: [Floor]
+    let used: Set<String>
     let starts: [Room]
     let start: (String, Floor.ID?, Room?) -> Void
     @State private var floor: Floor.ID?
     @State private var near: Room.ID?
     @Environment(\.dismiss) private var dismiss
-    @State private var name = "Sala"
+    @State private var name = ""
     private let suggestions = ["Sala", "Corredor", "Cozinha", "Quarto", "Banheiro", "Escritório", "Área de serviço"]
 
     var body: some View {
@@ -273,7 +334,10 @@ struct PrepareView: View {
                 Section("Cômodo") {
                     TextField("Nome", text: $name)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack { ForEach(suggestions, id: \.self) { s in Button(s) { name = s }.buttonStyle(.bordered) } }
+                        HStack { ForEach(suggestions, id: \.self) { s in
+                            let s = free(s)
+                            Button(s) { name = s }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(name == s ? .accentColor : .secondary)
+                        } }
                     }
                 }
                 if floors.count > 1 {
@@ -289,30 +353,35 @@ struct PrepareView: View {
                         }
                     } footer: { Text("Partindo de um cômodo pronto, este já entra no lugar certo da planta, e a altura entre andares é medida. Comece dentro do cômodo escolhido.") }
                 }
-                Section("Antes de começar") {
-                    Label("Acenda todas as luzes.", systemImage: "lightbulb")
-                    Label("Abra cortinas e afaste o que cobre as paredes.", systemImage: "curtains.open")
-                    Label("Ande devagar e feche a volta no ponto de partida.", systemImage: "figure.walk")
-                    Label("Para tomadas, interruptores e luzes, mire de perto e toque em Marcar ponto.", systemImage: "powerplug")
-                    Label("Mostre piso e teto junto com um trecho de parede.", systemImage: "arrow.up.and.down")
-                    NavigationLink { HelpView(topic: .escanear) } label: { Label("Como escanear bem", systemImage: "questionmark.circle") }
-                }
                 let warnings = deviceWarnings()
                 if !warnings.isEmpty {
                     Section("Atenção") {
-                        ForEach(warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                        ForEach(warnings, id: \.self) { Label($0, systemImage: "exclamationmark.triangle").foregroundStyle(.attention) }
                     }
+                }
+                Section("Antes de começar") {
+                    TileRow(icon: "lightbulb.fill", title: "Acenda todas as luzes", detail: "Abra cortinas e afaste o que cobre as paredes.")
+                    TileRow(icon: "figure.walk", title: "Ande devagar", detail: "Dê a volta e termine onde começou.")
+                    TileRow(icon: "arrow.up.and.down", title: "Mostre piso e teto", detail: "Sempre junto com um trecho de parede.")
+                    TileRow(icon: "powerplug.fill", title: "Marque tomadas e luzes", detail: "Mire de perto e toque em Marcar ponto.")
+                    NavigationLink("Como escanear bem") { HelpView(topic: .escanear) }
                 }
             }
             .navigationTitle("Preparar scan")
-            .onAppear { floor = floor ?? floors.first?.id }
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear { floor = floor ?? floors.first?.id; if name.isEmpty { name = suggestions.first { !used.contains($0) } ?? free("Sala") } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
                 ToolbarItem(placement: .bottomBar) {
-                    Button("Começar") { start(name.isEmpty ? "Cômodo" : name, floor, starts.first { $0.id == near }) }.buttonStyle(.borderedProminent)
+                    Button { start(name.isEmpty ? "Cômodo" : name, floor, starts.first { $0.id == near }) } label: { BarLabel("Começar", "viewfinder") }.buttonStyle(.borderedProminent)
                 }
             }
         }
+    }
+
+    /// Com "Quarto" já usado, sugere "Quarto 2".
+    private func free(_ base: String) -> String {
+        used.contains(base) ? (2...).lazy.map { "\(base) \($0)" }.first { !used.contains($0) }! : base
     }
 
     private func deviceWarnings() -> [String] {

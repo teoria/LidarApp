@@ -17,7 +17,7 @@ struct ElectricalView: View {
             let unverified = room.walls.indices.filter { !room.walls[$0].isElectricallyVerified }
             if !unverified.isEmpty {
                 Section {
-                    Label("Paredes não verificadas: \(unverified.map(wallTag).joined(separator: ", "))", systemImage: "eye.slash").foregroundStyle(.orange)
+                    Label("Paredes não verificadas: \(unverified.map(wallTag).joined(separator: ", "))", systemImage: "eye.slash").foregroundStyle(.attention)
                 } footer: { Text("Não foram vistas de frente, a 1 ou 2 m. Podem ter pontos que não estão na lista.") }
             }
             Section("Pontos") {
@@ -36,7 +36,7 @@ struct ElectricalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
-                Button("Acrescentar ponto") { adding = true }.disabled(room.walls.isEmpty)
+                Button { adding = true } label: { BarLabel("Acrescentar ponto", "plus") }.buttonStyle(.borderedProminent).disabled(room.walls.isEmpty)
             }
         }
         .sheet(isPresented: $adding) { AddPointView(room: room) { room.electricalPoints.append($0) } }
@@ -44,15 +44,16 @@ struct ElectricalView: View {
     }
 
     private func row(_ point: ElectricalPoint) -> some View {
-        HStack {
+        HStack(spacing: 14) {
+            IconTile(icon: point.kind.icon, color: point.status == .rejected ? .gray : .accentColor)
             VStack(alignment: .leading) {
                 Text(point.kind.name).strikethrough(point.status == .rejected)
                 Text(place(point)).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
             switch point.status {
-            case .pending: Text("A confirmar").font(.caption).foregroundStyle(.orange)
-            case .confirmed: Image(systemName: "checkmark.circle").foregroundStyle(.green).accessibilityLabel("Confirmado")
+            case .pending: Text("A confirmar").font(.caption).foregroundStyle(.attention)
+            case .confirmed: Image(systemName: "checkmark.circle").foregroundStyle(.good).accessibilityLabel("Confirmado")
             case .rejected: Text("Descartado").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -173,6 +174,25 @@ private struct AddPointView: View {
                     }.disabled(!valid)
                 }
             }
+        }
+    }
+}
+
+extension ElectricalPoint.Kind {
+    var icon: String {
+        switch self {
+        case .outlet: "powerplug.fill"
+        case .lightSwitch: "lightswitch.on"
+        case .switchOutlet: "poweroutlet.type.n.fill"
+        case .ceilingLight: "lamp.ceiling.fill"
+        case .sconce: "lamp.desk.fill"
+        case .spot: "light.recessed.fill"
+        case .ceilingFan: "fan.ceiling.fill"
+        case .panel: "bolt.square.fill"
+        case .airConditioner: "air.conditioner.horizontal.fill"
+        case .blankPlate: "square.fill"
+        case .sensor: "sensor.fill"
+        case .raceway: "line.diagonal"
         }
     }
 }

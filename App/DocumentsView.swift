@@ -22,7 +22,7 @@ struct DocumentsView: View {
             List {
                 if !pending.isEmpty {
                     Section {
-                        Label("Falta revisar: \(pending.map(\.name).joined(separator: ", ")). Abra o cômodo e toque em Concluir revisão.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label("Falta revisar: \(pending.map(\.name).joined(separator: ", ")). Abra o cômodo e toque em Concluir revisão.", systemImage: "exclamationmark.triangle").foregroundStyle(.attention)
                     }
                 }
                 if room == nil, project.floors.count > 1 {
@@ -30,29 +30,28 @@ struct DocumentsView: View {
                 }
                 Section(room.map { "Desenhos de \($0.name)" } ?? "Planta única: \(floor.name)") {
                     let name = room?.name ?? floor.name
-                    button("Planta baixa", "square.split.bottomrightquarter", "Planta - \(name).pdf") { try render(project, room, floor, .dimensions) }
-                    button("Pontos elétricos", "powerplug", "Eletrica - \(name).pdf") { try render(project, room, floor, .electrical) }
-                    button("Planta de forro", "light.recessed", "Forro - \(name).pdf") { try render(project, room, floor, .ceiling) }
-                    button("DXF para CAD", "pencil.and.ruler", "Planta - \(name).dxf") { try room.map { try DXF.render(project: project, room: $0) } ?? DXF.render(project: project, floor: floor) }
+                    button("Planta baixa", "square.split.bottomrightquarter.fill", "PDF com cotas, área e pé-direito", "Planta - \(name).pdf") { try render(project, room, floor, .dimensions) }
+                    button("Pontos elétricos", "powerplug.fill", "PDF com tomadas, interruptores e luzes", "Eletrica - \(name).pdf") { try render(project, room, floor, .electrical) }
+                    button("Planta de forro", "light.recessed.fill", "PDF do teto, com luzes, vigas e moldura", "Forro - \(name).pdf") { try render(project, room, floor, .ceiling) }
+                    button("DXF para CAD", "square.on.circle", color: .indigo, "Planta em metros, para AutoCAD e parecidos", "Planta - \(name).dxf") { try room.map { try DXF.render(project: project, room: $0) } ?? DXF.render(project: project, floor: floor) }
                 }
                 Section {
-                    NavigationLink { SectionView(project: project, room: room) } label: { Label("Corte", systemImage: "rectangle.split.1x2") }
-                    if let room, room.isClosed { button("Elevações das paredes", "rectangle.portrait", "Elevacoes - \(room.name).pdf") { try elevations(project, room) } }
-                    if let room, room.isClosed { button("Elevações em DXF", "pencil.and.ruler", "Elevacoes - \(room.name).dxf") { try DXF.renderElevations(project: project, room: room) } }
-                    button("Planilha de quantitativos", "tablecells", "Quantitativos - \(room?.name ?? project.name).csv") {
+                    NavigationLink { SectionView(project: project, room: room) } label: { TileRow(icon: "rectangle.split.1x2.fill", title: "Corte", detail: "PDF, você escolhe onde passa") }
+                    if let room, room.isClosed { button("Elevações das paredes", "rectangle.portrait.on.rectangle.portrait.fill", "PDF com uma página por parede e a foto dela", "Elevacoes - \(room.name).pdf") { try elevations(project, room) } }
+                    if let room, room.isClosed { button("Elevações em DXF", "square.on.circle", color: .indigo, "Só as linhas, sem a foto", "Elevacoes - \(room.name).dxf") { try DXF.renderElevations(project: project, room: room) } }
+                    button("Planilha de quantitativos", "tablecells.fill", color: .good, "CSV com piso, forro, paredes e rodapé", "Quantitativos - \(room?.name ?? project.name).csv") {
                         guard pending.isEmpty else { throw FloorPlanError.notReviewed }
                         return Data(Quantities.csv(scope).utf8)
                     }
                 }
                 if room == nil {
                     Section {
-                        button("Relatório de vistoria", "doc.text.image", "Relatorio - \(project.name).pdf") { try report(project) }
-                        button("Modelo IFC para BIM", "cube", "\(project.name).ifc") { try IFC.render(project: project) }
+                        button("Relatório de vistoria", "doc.text.image.fill", "PDF com medidas, fotos e pendências", "Relatorio - \(project.name).pdf") { try report(project) }
+                        button("Modelo IFC para BIM", "cube.fill", color: .indigo, "Projeto em 3D para Revit e Archicad", "\(project.name).ifc") { try IFC.render(project: project) }
                     } header: { Text("Projeto inteiro") } footer: { Text("As elevações saem na tela de cada cômodo. As paredes saem com 15 cm onde a espessura não foi medida nem digitada, porque o LiDAR só vê a face interna.") }
                 }
             }
-            .disabled(working != nil)
-            .overlay { if let working { ProgressView("Montando \(working)…").padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
+            .busy(working.map { "Montando \($0)…" })
             .navigationTitle("Documentos")
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $file) { ShareSheet(url: $0.url) }
@@ -60,7 +59,7 @@ struct DocumentsView: View {
         }
     }
 
-    private func button(_ title: String, _ icon: String, _ name: String, _ make: @escaping @Sendable () throws -> Data) -> some View {
+    private func button(_ title: String, _ icon: String, color: Color = .accentColor, _ detail: String, _ name: String, _ make: @escaping @Sendable () throws -> Data) -> some View {
         Button {
             working = title.lowercased()
             let url = library.store.url(projectID).appending(path: safeName(name))
@@ -71,7 +70,7 @@ struct DocumentsView: View {
                 } catch { self.error = error.localizedDescription }
                 working = nil
             }
-        } label: { Label(title, systemImage: icon) }
+        } label: { TileRow(icon: icon, color: color, title: title, detail: detail) }
     }
 
     private nonisolated func render(_ project: Project, _ room: Room?, _ floor: Floor, _ sheet: FloorPlanPDF.Sheet) throws -> Data {

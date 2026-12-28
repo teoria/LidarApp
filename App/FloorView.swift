@@ -44,18 +44,9 @@ struct FloorView: View {
                 for room in below { context.stroke(path(room), with: .color(.secondary.opacity(0.4)), style: .init(lineWidth: 1, dash: [4, 3])) }
                 for room in floor.placedRooms {
                     let mine = room.id == selected, shift = mine ? drag : .zero
-                    if mine {
-                        let corners = room.outline.map { fit.at($0.start + shift) }
-                        if !corners.isEmpty { context.fill(Path { $0.addLines(corners); $0.closeSubpath() }, with: .color(.accentColor.opacity(0.15))) }
-                    }
-                    context.stroke(path(room, shift), with: .color(mine ? .accentColor : .primary), lineWidth: 2.5)
-                    for o in room.openings {
-                        guard let w = room.walls.first(where: { $0.id == o.wallID }) else { continue }
-                        let a = w.start + w.direction * (o.center - o.width.value / 2) + shift, b = w.start + w.direction * (o.center + o.width.value / 2) + shift
-                        context.stroke(Path { $0.move(to: fit.at(a)); $0.addLine(to: fit.at(b)) }, with: .color(o.kind == .window ? .blue : .orange), lineWidth: 5)
-                    }
+                    context.draw(room, fit, shift: shift, color: mine ? .accentColor : .primary, width: mine ? 6 : 4)
                     let middle = room.walls.reduce(SIMD2<Double>()) { $0 + ($1.start + $1.end) / 2 } / Double(max(1, room.walls.count))
-                    context.draw(Text(room.name).font(.caption.bold()), at: fit.at(middle + shift))
+                    context.draw(Text(room.name).font(.footnote.weight(.semibold)).foregroundStyle(mine ? Color.accentColor : .primary), at: fit.at(middle + shift))
                 }
             }
             .contentShape(.rect)
@@ -93,7 +84,7 @@ struct FloorView: View {
             if !loose.isEmpty {
                 Section("A posicionar") {
                     ForEach(loose) { room in
-                        Button("Pôr \(room.name) na planta", systemImage: "plus.square") {
+                        Button("Pôr \(room.name) na planta", systemImage: "plus.square.on.square") {
                             library.update(projectID) { p in
                                 guard var r = p.room(room.id) else { return }
                                 r.placement = p.freeSpot(for: r)
@@ -126,7 +117,7 @@ struct FloorView: View {
                     Button("Tirar da planta", role: .destructive) { place(room.id, nil); selected = nil }
                 } header: { Text(room.name) }
             } else if loose.isEmpty {
-                Section { Text("Toque em um cômodo para arrastar, girar ou encaixar pela porta.").foregroundStyle(.secondary) }
+                Section { TileRow(icon: "hand.tap.fill", title: "Toque em um cômodo", detail: "Depois arraste, gire ou encaixe pela porta.") }
             }
             if !replaced.isEmpty {
                 Section {
@@ -134,7 +125,7 @@ struct FloorView: View {
                 } header: { Text("Scans guardados") } footer: { Text("Fora da planta e dos documentos.") }
             }
             if repeats.isEmpty { ForEach(floor.overlaps, id: \.2) { a, b, area in
-                Label("\(a) e \(b) se sobrepõem em \(metres(area)) m².", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                Label("\(a) e \(b) se sobrepõem em \(metres(area)) m².", systemImage: "exclamationmark.triangle").foregroundStyle(.attention)
             } }
         }
         .frame(maxHeight: 330)
@@ -170,20 +161,6 @@ struct FloorView: View {
         new.translation += SIMD3(fixed - new(middle), 0)
         place(room.id, new)
     }
-}
-
-/// Metros para pontos da tela, com tudo à vista.
-private struct Fit {
-    let k: Double, middle: SIMD2<Double>, size: CGSize
-    init(_ rooms: [Room], _ size: CGSize) {
-        let p = rooms.flatMap(\.walls).flatMap { [$0.start, $0.end] }, first = p.first ?? .zero
-        let low = p.reduce(first, simd_min), high = p.reduce(first, simd_max)
-        middle = (low + high) / 2
-        self.size = size
-        k = max(1, min((size.width - 60) / max(high.x - low.x, 1), (size.height - 60) / max(high.y - low.y, 1)))
-    }
-    func at(_ p: SIMD2<Double>) -> CGPoint { CGPoint(x: size.width / 2 + (p.x - middle.x) * k, y: size.height / 2 - (p.y - middle.y) * k) }
-    func back(_ p: CGPoint) -> SIMD2<Double> { SIMD2((p.x - size.width / 2) / k, -(p.y - size.height / 2) / k) + middle }
 }
 
 /// Escolhe o mesmo vão visto dos dois cômodos.

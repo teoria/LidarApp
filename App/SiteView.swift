@@ -38,18 +38,17 @@ struct SiteView: View {
                     Label("Vai: planta, medidas, pontos elétricos, observações, endereço e os dados da prancha.", systemImage: "arrow.up.circle")
                     Label("Não vai: gravação, fotos e mapa do lugar.", systemImage: "lock")
                     if project.rooms.contains(where: { $0.reviewedAt == nil }) {
-                        Label("Falta revisar um cômodo. Dá para enviar, mas o link para o cliente só abre depois da revisão.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Label("Falta revisar um cômodo. Dá para enviar, mas o link para o cliente só abre depois da revisão.", systemImage: "exclamationmark.triangle").foregroundStyle(.attention)
                     }
                     Button(known == nil ? "Enviar projeto" : "Enviar atualização", systemImage: "square.and.arrow.up") { upload(known.map { .known($0) } ?? .new) }
-                    if sent { Label("Enviado.", systemImage: "checkmark.circle").foregroundStyle(.green) }
+                    if sent { Label("Enviado.", systemImage: "checkmark.circle").foregroundStyle(.good) }
                     if known != nil, let page = try? client().page(projectID) {
                         Button("Abrir no site e criar link para o cliente", systemImage: "safari") { openURL(page) }
                     }
                 } header: { Text(project.name) }
             }
         }
-        .disabled(working)
-        .overlay { if working { ProgressView().padding().background(.regularMaterial, in: .rect(cornerRadius: 12)) } }
+        .busy(working ? "Falando com o site…" : nil)
         .navigationTitle("Site e link do cliente")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { token = Keychain.read(account) }

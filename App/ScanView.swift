@@ -40,7 +40,13 @@ private struct ScanContent: View {
         // A vista de captura precisa estar na tela antes de a sessão começar.
         case .starting, .scanning: scanning
         case .locating, .walking: locating
-        case .finishing: ProgressView("Medindo as paredes…").tint(.white).foregroundStyle(.white)
+        case .finishing:
+            VStack(spacing: 16) {
+                ProgressView().controlSize(.large)
+                Text("Medindo as paredes…").font(.title3.weight(.semibold))
+                Text("Pode levar alguns minutos. Deixe o app aberto.").font(.subheadline).foregroundStyle(.white.opacity(0.75))
+            }
+            .tint(.white).foregroundStyle(.white).multilineTextAlignment(.center).padding()
         case .cameraDenied:
             message("O app precisa da câmera para escanear.", "camera.fill") {
                 Button("Abrir Ajustes") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
@@ -62,7 +68,7 @@ private struct ScanContent: View {
         ZStack {
             CameraPreview(session: controller.arSession).ignoresSafeArea()
             VStack {
-                Text(controller.hint ?? (controller.phase == .walking ? "Lugar reconhecido. Vá até o outro cômodo sem cobrir a câmera, também pela escada, e toque em Começar aqui." : "Procurando o cômodo…")).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
+                Text(controller.hint ?? (controller.phase == .walking ? "Lugar reconhecido. Vá até o outro cômodo sem cobrir a câmera, também pela escada, e toque em Começar aqui." : "Procurando o cômodo…")).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
                     .accessibilityAddTraits(.updatesFrequently)
                 Spacer()
                 HStack {
@@ -85,13 +91,13 @@ private struct ScanContent: View {
                 CaptureView(view: controller.view).ignoresSafeArea(edges: .top)
                 if controller.showsSeen { SeenOverlay(controller: controller).ignoresSafeArea(edges: .top) }
                 // A mira fica no centro da imagem da câmera, que é de onde a marcação mede.
-                Image(systemName: "plus").font(.title2).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
+                Image(systemName: "plus.viewfinder").font(.largeTitle.weight(.light)).foregroundStyle(.white).shadow(radius: 2).accessibilityHidden(true)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(edges: .top)
             }
             .overlay(alignment: .top) {
                 HStack(alignment: .top) {
                     if let text = controller.markNotice ?? controller.hint ?? (controller.depthMissing ? "Sem dados de profundidade. As medidas sairão como deduzidas." : nil) {
-                        Text(text).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 12))
+                        Text(text).font(.headline).padding().background(.thinMaterial, in: .rect(cornerRadius: 16))
                             .accessibilityAddTraits(.updatesFrequently)
                     }
                     Spacer(minLength: 0)
@@ -108,7 +114,7 @@ private struct ScanContent: View {
                         .toggleStyle(.button).accessibilityHint("Pinta de verde o que o LiDAR já viu")
                     Menu {
                         ForEach(ElectricalPoint.Kind.allCases, id: \.self) { kind in
-                            Button(kind.name) { Task { await controller.mark(kind) } }
+                            Button(kind.name, systemImage: kind.icon) { Task { await controller.mark(kind) } }
                         }
                     } label: {
                         Label(controller.markCount == 0 ? "Marcar ponto" : "Marcar ponto (\(controller.markCount))", systemImage: "powerplug")
@@ -119,7 +125,7 @@ private struct ScanContent: View {
                 HStack {
                     Button("Sair") { leaving = true }.buttonStyle(.bordered)
                     Spacer()
-                    Button("Finalizar") { if controller.isFarFromStart { closing = true } else { Task { await controller.finish() } } }.buttonStyle(.borderedProminent)
+                    Button { if controller.isFarFromStart { closing = true } else { Task { await controller.finish() } } } label: { BarLabel("Finalizar", "checkmark") }.buttonStyle(.borderedProminent)
                         .disabled(controller.phase != .scanning)
                 }
                 .controlSize(.large)
@@ -172,7 +178,7 @@ private struct Minimap: View {
                 context.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)), with: .color(.orange))
             }
         }
-        .background(.thinMaterial, in: .rect(cornerRadius: 12))
+        .background(.thinMaterial, in: .rect(cornerRadius: 16))
         .accessibilityElement()
         .accessibilityLabel(walls.isEmpty ? "Minimapa vazio" : "\(walls.count) paredes, " + (openEnds.isEmpty ? "cômodo fechado" : "\(openEnds.count) pontas abertas"))
     }
