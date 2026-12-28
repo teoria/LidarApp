@@ -442,8 +442,8 @@ private struct AddStairView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var wall: Wall.ID?
     @State private var toRight = true
-    @State private var corner: Double? = 0
-    @State private var distance: Double? = 0
+    @State private var corner: Double?
+    @State private var distance: Double?
     @State private var width: Double?
     @State private var tread: Double?
     @State private var rise: Double?
@@ -481,10 +481,10 @@ private struct AddStairView: View {
                     Picker("Começa subindo para a", selection: $toRight) { Text("Direita").tag(true); Text("Esquerda").tag(false) }
                     field("Do canto esquerdo ao primeiro degrau", $corner)
                     field("Da parede até a escada", $distance)
-                } header: { Text("Lugar") } footer: { Text("De dentro do cômodo, de frente para a parede. Use 0 para escada encostada. As letras são as da prévia da planta.") }
+                } header: { Text("Lugar") } footer: { Text("De dentro do cômodo, de frente para a parede. Em branco vale 0, a escada encostada. As letras são as da prévia da planta.") }
                 if refused { Label("Confira a parede, os números e o lado. A escada tem de caber dentro do cômodo.", systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
-            .navigationTitle("Acrescentar escada")
+            .navigationTitle("Escada")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
@@ -493,8 +493,8 @@ private struct AddStairView: View {
                         endEditing()
                         Task {
                             try? await Task.sleep(for: .seconds(0.1))
-                            guard let wall, let corner, let distance, let width, let tread, let rise, let risers,
-                                  let stair = room.stair(along: wall, toRight: toRight, corner: corner, distance: distance, width: width, tread: tread, rise: rise, risers: risers,
+                            guard let wall, let width, let tread, let rise, let risers,
+                                  let stair = room.stair(along: wall, toRight: toRight, corner: corner ?? 0, distance: distance ?? 0, width: width, tread: tread, rise: rise, risers: risers,
                                                          shape: shape, firstRisers: firstRisers ?? 0, turnsLeft: turnsLeft) else { refused = true; return }
                             done(stair)
                             dismiss()
@@ -506,14 +506,18 @@ private struct AddStairView: View {
     }
 
     private func field(_ title: String, _ value: Binding<Double?>) -> some View {
-        LabeledContent(title) {
+        HStack {
+            Text(title)
+            Spacer()
             TextField("0,00", value: value, format: .number.precision(.fractionLength(2...3)).locale(Locale(identifier: "pt_BR")))
-                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).accessibilityLabel("\(title), em metros")
+                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 80).accessibilityLabel("\(title), em metros")
         }
     }
     private func count(_ title: String, _ value: Binding<Int?>) -> some View {
-        LabeledContent(title) {
-            TextField("0", value: value, format: .number).keyboardType(.numberPad).multilineTextAlignment(.trailing).accessibilityLabel(title)
+        HStack {
+            Text(title)
+            Spacer()
+            TextField("0", value: value, format: .number).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 80).accessibilityLabel(title)
         }
     }
 }
